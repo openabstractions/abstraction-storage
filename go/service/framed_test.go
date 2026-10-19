@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/listen"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	client "github.com/openabstractions/abstraction-storage/go/client"
 	"os"
@@ -74,7 +75,7 @@ func TestFramedStorageAndInstalledCPP(t *testing.T) {
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	c := client.New(endpoint)
+	c := client.NewWithTransport(listen.FrameClient{Endpoint: endpoint})
 	opened, e := c.Open(ctx, digest)
 	if e != nil || opened.Resource == nil {
 		t.Fatal(opened, e)

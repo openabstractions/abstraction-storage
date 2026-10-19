@@ -6,6 +6,7 @@ import (
 	cas "github.com/openabstractions/abstraction-cas/go"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // ContentStore is a store of our own, addressed by digest.
@@ -19,6 +20,7 @@ import (
 //
 //	<root>/blobs/sha256-<hex>          the bytes, once committed
 //	<root>/incoming/sha256-<hex>       a reservation, until it is
+//	<root>/incoming/sha256-<hex>.<t>   one writer's reservation (Reserve)
 //
 // The same convention Ollama uses, deliberately: this is not a new format, it is
 // the one two of the four measured stores already agreed on independently. A
@@ -46,7 +48,10 @@ func NewContentStore(name, root string) (*ContentStore, error) {
 			return nil, err
 		}
 	}
-	return &ContentStore{name: name, root: root}, nil
+	c := &ContentStore{name: name, root: root}
+	// Stopped writers' partial reservations go at open (STO-W18).
+	c.sweepStopped(time.Now())
+	return c, nil
 }
 
 func (c *ContentStore) Name() string { return c.name }
@@ -90,60 +95,173 @@ func (c *ContentStore) Place(digest string, size int64) (Ref, error) {
 }
 
 // Commit makes placed bytes findable, and refuses to do it for bytes that are
-// not there. Writers of one digest share one incoming path; a failed directory
-// flush removes the blob even when a second writer has already reported it
-// committed.
+// not there. It answers success only after the blobs directory flushed with
+// the name in it, also for bytes already committed. A blob under its digest
+// name stays: its bytes were flushed before the name appeared, and another
+// writer may already have acknowledged it. A failed directory flush answers
+// unavailable, and a writer that later finds the blob flushes the directory
+// before it reports the blob.
+//
+// Writers of the same digest share one reservation. A writer that finds it
+// read-only completes the commit with it. A writer that finds it renamed
+// reports the other writer's blob. A writer that cannot open it keeps it and
+// answers unavailable. Each writer answers success when the blob is committed,
+// and otherwise the cause.
+//
+// A Ref from Reserve commits that writer's reservation alone (STO-W17).
 func (c *ContentStore) Commit(r Ref) error {
 	hex := hexOf(r.Digest)
 	if hex == "" {
 		return fmt.Errorf("%w: cannot commit without a digest", ErrNotFound)
 	}
+	if own, ok := c.reserved(r); ok {
+		return c.commitReserved(r, own)
+	}
+	switch Locator(r) {
+	case "", c.incoming(hex):
+	case c.blob(hex):
+		// A Ref naming the blob commits nothing new.
+		return c.acknowledge(r)
+	default:
+		return fmt.Errorf("%w: %s names no reservation of this store", ErrNotFound, r.Digest)
+	}
 	from := c.incoming(hex)
 	if _, err := os.Stat(from); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			// Already committed is success: a second acknowledgement of the
-			// same delivery must not be an error, because the process doing the
-			// acknowledging may have restarted.
-			if _, ok := c.Find(r.Digest); ok {
-				return nil
-			}
-			return fmt.Errorf("%w: nothing was placed for %s", ErrNotFound, r.Digest)
+			return c.acknowledge(r)
 		}
 		return err
 	}
-	// The bytes reach the disk before their name does. A failed flush leaves
-	// bytes of unknown durability; they are discarded and the commit answers
-	// unavailable, so the writer delivers them again.
-	if err := syncPath(from); err != nil {
-		_ = os.Remove(from)
-		return fmt.Errorf("%w: flushing %s: %v", ErrUnavailable, r.Digest, err)
+	if err := c.flushReservation(from, r.Digest); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// Another writer renamed the reservation into blobs/.
+			return c.acknowledge(r)
+		}
+		return err
 	}
+	// The read-only mark goes on before the name, so a committed blob is never
+	// writable under its digest. A filesystem without the mark still commits.
+	_ = markReadOnly(from)
 	// Rename, so a reader either sees no blob or a whole one. It must never see
 	// a partial file under a name that claims a digest.
 	to := c.blob(hex)
-	if err := os.Rename(from, to); err != nil {
-		return err
+	// A blob already under the name was committed before; this rename
+	// replaces it with the same bytes.
+	_, statErr := os.Lstat(to)
+	replaced := statErr == nil
+	if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
+		return errors.Join(statErr, c.reopen(from))
 	}
-	// The directory flush makes the new name survive a power cut.
+	err := os.Rename(from, to)
+	if err != nil && reservationGone(from) {
+		// Another writer renamed the reservation first; its blob is this
+		// commit's outcome.
+		return c.acknowledge(r)
+	}
+	if err != nil && replaced {
+		// Windows refuses to replace a read-only blob already under the name;
+		// the delivered copy replaces it as it did before the mark.
+		if clearErr := clearReadOnly(to); clearErr != nil {
+			err = errors.Join(err, clearErr)
+		} else if err = os.Rename(from, to); err != nil {
+			if markErr := markReadOnly(to); markErr != nil {
+				err = errors.Join(err, fmt.Errorf("restoring the read-only mark of %s: %w", r.Digest, markErr))
+			}
+		}
+	}
+	if err != nil {
+		if reservationGone(from) {
+			return c.acknowledge(r)
+		}
+		// The writer may deliver into the reservation again.
+		return errors.Join(err, c.reopen(from))
+	}
+	// The directory flush makes the new name survive a power cut. From the
+	// rename on, the name is visible to every writer, and one of them may
+	// report it committed after its own flush; a failed flush here keeps it.
 	if err := syncDir(filepath.Dir(to)); err != nil {
-		_ = os.Remove(to)
 		return fmt.Errorf("%w: flushing the blobs directory for %s: %v", ErrUnavailable, r.Digest, err)
 	}
 	return nil
 }
 
-// syncPath and syncDir are the flush points of Commit; tests replace them to
+// acknowledge answers a commit whose reservation is gone. Already committed is
+// success: a second acknowledgement of the same delivery must not be an error,
+// because the process doing the acknowledging may have restarted. A blob an
+// earlier version committed gets its read-only mark here. The flush makes sure
+// a name another writer created survives a power cut before this writer
+// reports it committed.
+func (c *ContentStore) acknowledge(r Ref) error {
+	if _, ok := c.Find(r.Digest); !ok {
+		return fmt.Errorf("%w: nothing was placed for %s", ErrNotFound, r.Digest)
+	}
+	blob := c.blob(hexOf(r.Digest))
+	_ = markReadOnly(blob)
+	if err := syncDir(filepath.Dir(blob)); err != nil {
+		return fmt.Errorf("%w: flushing the blobs directory for %s: %v", ErrUnavailable, r.Digest, err)
+	}
+	return nil
+}
+
+// flushReservation makes the delivered bytes reach the disk before their name
+// does. A read-only reservation this writer cannot open was flushed by the
+// writer that marked it. Any other reservation this writer cannot open stays
+// for the writer that can, and the commit answers unavailable. A failed flush
+// leaves bytes of unknown durability; they are discarded and the commit
+// answers unavailable, so the writer delivers them again. A reservation
+// another writer flushed and marked meanwhile stays for that writer. An error
+// matching os.ErrNotExist means another writer renamed the reservation.
+func (c *ContentStore) flushReservation(from, digest string) error {
+	f, err := openReservation(from)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) || reservationGone(from) {
+			return os.ErrNotExist
+		}
+		if readOnly(from) {
+			return nil
+		}
+		return fmt.Errorf("%w: opening %s to flush it: %v", ErrUnavailable, digest, err)
+	}
+	err = syncFile(f)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		return nil
+	}
+	if reservationGone(from) {
+		return os.ErrNotExist
+	}
+	flushErr := fmt.Errorf("%w: flushing %s: %v", ErrUnavailable, digest, err)
+	if readOnly(from) {
+		return flushErr
+	}
+	if removeErr := os.Remove(from); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+		return errors.Join(flushErr, fmt.Errorf("removing the unflushed reservation: %w", removeErr))
+	}
+	return flushErr
+}
+
+// reservationGone reports whether another writer has renamed the reservation.
+func reservationGone(from string) bool {
+	_, err := os.Lstat(from)
+	return errors.Is(err, os.ErrNotExist)
+}
+
+// reopen clears the read-only mark of a reservation whose commit failed, so
+// its writer may deliver into it again.
+func (c *ContentStore) reopen(from string) error {
+	if err := clearReadOnly(from); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("reopening the reservation: %w", err)
+	}
+	return nil
+}
+
+// syncFile and syncDir are the flush points of Commit; tests replace them to
 // inject a failure.
 var (
-	syncPath = func(path string) error {
-		f, err := os.OpenFile(path, os.O_RDWR, 0)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		return f.Sync()
-	}
-	syncDir = cas.SyncDir
+	syncFile = (*os.File).Sync
+	syncDir  = cas.SyncDir
 )
 
 // Remove deletes the committed bytes of digest. Content already absent is
@@ -154,7 +272,12 @@ func (c *ContentStore) Remove(digest string) error {
 	if hex == "" {
 		return fmt.Errorf("%w: cannot remove without a digest", ErrNotFound)
 	}
-	if err := os.Remove(c.blob(hex)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	path := c.blob(hex)
+	// Clear the read-only mark Commit set, then delete. A blob that stays,
+	// because it is in use, keeps its mark.
+	_ = clearReadOnly(path)
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		_ = markReadOnly(path)
 		return err
 	}
 	return nil

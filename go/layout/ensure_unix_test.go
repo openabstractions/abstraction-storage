@@ -5,11 +5,54 @@ package layout
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"testing"
 
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
 )
+
+func TestInspectHandleUsesTheOriginalUnixEntry(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	original := checkInspectionParity(t, f)
+	if !hasOther(original.Readers) || hasOther(original.Writers) {
+		t.Fatalf("read-only group entry %+v", original)
+	}
+	if err := os.Rename(path, filepath.Join(dir, "retained.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	replacementFile, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replacementFile.Close()
+	replacement := checkInspectionParity(t, replacementFile)
+	if !hasOther(replacement.Writers) {
+		t.Fatalf("replacement with a group writer %+v", replacement)
+	}
+	held, err := InspectHandle(f)
+	if err != nil || !reflect.DeepEqual(held, original) {
+		t.Fatalf("after renaming, held entry %+v, %v, want %+v", held, err, original)
+	}
+}
 
 // [STO-L9] A pre-created ~/.local/share/openabstractions with mode 0755 is
 // tightened to 0700.

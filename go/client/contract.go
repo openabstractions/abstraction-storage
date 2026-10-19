@@ -159,6 +159,17 @@ func ParseListingOutcome(word string) (ListingOutcome, bool) { return api.ParseL
 
 type ListingPage = api.ListingPage
 type Manifest = api.Manifest
+type MissingOutcome = api.MissingOutcome
+
+const MissingOutcomeAnswered = api.MissingOutcomeAnswered
+const MissingOutcomeForbidden = api.MissingOutcomeForbidden
+const MissingOutcomeInvalid = api.MissingOutcomeInvalid
+const MissingOutcomeUnavailable = api.MissingOutcomeUnavailable
+
+func MissingOutcomeValues() []MissingOutcome                 { return api.MissingOutcomeValues() }
+func ParseMissingOutcome(word string) (MissingOutcome, bool) { return api.ParseMissingOutcome(word) }
+
+type MissingResult = api.MissingResult
 type Name = api.Name
 type Object = api.Object
 type OpenOutcome = api.OpenOutcome
@@ -205,6 +216,7 @@ const ServiceErrorCodeUnknownVersion = api.ServiceErrorCodeUnknownVersion
 const ServiceErrorCodeUnknownService = api.ServiceErrorCodeUnknownService
 const ServiceErrorCodeUnknownMethod = api.ServiceErrorCodeUnknownMethod
 const ServiceErrorCodeWrongMode = api.ServiceErrorCodeWrongMode
+const ServiceErrorCodeInternal = api.ServiceErrorCodeInternal
 const ServiceErrorCodeCallerUnavailable = api.ServiceErrorCodeCallerUnavailable
 const ServiceErrorCodeIdentityRequired = api.ServiceErrorCodeIdentityRequired
 

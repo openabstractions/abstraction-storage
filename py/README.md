@@ -22,10 +22,10 @@ writer. `begin`, `append`, `commit` and `abort` validate inputs before any
 exchange and check result consistency; write authorization remains the
 service's decision. `write(request, digest, data)` uploads at most 64 KiB per
 append, each append under the per-call wait budget, and raises OutcomeError on a
-non-success outcome. Keep the request identity from `new_request_id()`: retrying the same
-identity resumes a live upload or returns its committed result, and write never
-aborts. `write_bytes(request, data)` and `write_file(request, path)` compute the
-digest themselves; `write_file` streams the file without holding it in memory.
+non-success outcome. Keep the request identity from the generated
+`abstraction.storage.content.new_idempotency_key()`: retrying the same identity
+resumes a live upload or returns its committed result, and write never aborts.
+The caller computes the digest.
 
 Resources contain opaque handles, naming digests and observed sizes. Content is
 unverified; verify the assembled digest. A gap requires explicit reopen. The
@@ -34,6 +34,7 @@ storage provider module remains an explicit independent provider API.
 
 Default individual calls, including each round trip of `copy` and `write`, have
 fresh transport timeouts. An explicit absolute deadline is retained and bounds
-the whole transfer. `with_waiting` selects a fresh waiting policy and replaces
+the whole transfer. `Client(binding.with_waiting(...))` and
+`Writer(binding.with_waiting(...))` select a fresh waiting policy and replace
 cancellation, while keeping the selected endpoint. Python currently uses the
 shared native library; no Python platform pipe/socket implementation is added.

@@ -1,0 +1,9 @@
+{
+  "disk_busy_max": 0.2,
+  "disk_window_ms": 1000,
+  "watch_every_ms": 5000,
+  "retry_after_ms": 600000,
+  "measure_tries": 5,
+  "lease_resource": "memory",
+  "replace_plain": false
+}

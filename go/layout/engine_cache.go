@@ -34,6 +34,17 @@ func DefaultEngineDir(engine, release string) (string, error) {
 	return engineDir(Current(), os.UserCacheDir, engine, release)
 }
 
+// DefaultPromptCacheDir names the account's persisted prompt cache folder,
+// OpenAbstractions/prompt-cache under AccountData, and AccountData itself,
+// the root a caller passes to Ensure. It returns AccountData's refusal.
+func DefaultPromptCacheDir() (dir, root string, err error) {
+	root, err = accountData(Current(), os.UserCacheDir)
+	if err != nil {
+		return "", "", err
+	}
+	return join(Current().GOOS, root, "OpenAbstractions", "prompt-cache"), root, nil
+}
+
 func providerStateRoot(p Platform, windowsLocal func() (string, error)) (string, error) {
 	base, err := accountData(p, windowsLocal)
 	if err != nil {

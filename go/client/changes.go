@@ -17,20 +17,13 @@ type ListedObject = api.ListedObject
 // call is subject to the service's observe and per-object read policies.
 type Changes struct{ transport listen.FrameClient }
 
-func NewChanges(endpoint string) *Changes {
-	return NewChangesWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
-
 // NewChangesWithTransport retains the caller's endpoint, server trust and waiting limits.
 func NewChangesWithTransport(transport listen.FrameClient) *Changes {
 	return &Changes{transport.WithDefaults(5*time.Second, 1<<20)}
 }
 
 func (c *Changes) call(ctx context.Context, waitMS int64) *api.ContentChangesClient {
-	t := c.transport
-	if extra := time.Duration(waitMS) * time.Millisecond; extra > 0 {
-		t.Timeout += extra
-	}
+	t := c.transport.WithWait(time.Duration(waitMS) * time.Millisecond)
 	return api.NewContentChangesClient(t.WithContext(ctx))
 }
 

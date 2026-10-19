@@ -178,6 +178,13 @@ export const CloseOutcome = Object.freeze({
   Forbidden: "forbidden",
 });
 
+export const MissingOutcome = Object.freeze({
+  Answered: "answered",
+  Forbidden: "forbidden",
+  Invalid: "invalid",
+  Unavailable: "unavailable",
+});
+
 export const BeginOutcome = Object.freeze({
   Started: "started",
   Committed: "committed",
@@ -222,6 +229,13 @@ export const Evidence = Object.freeze({
   Named: "named",
   Foreign: "foreign",
   None: "none",
+});
+
+export const WriterUsageOutcome = Object.freeze({
+  Available: "available",
+  Forbidden: "forbidden",
+  Invalid: "invalid",
+  Unavailable: "unavailable",
 });
 
 export const ChangeKind = Object.freeze({
@@ -340,6 +354,13 @@ export const RemoveOutcome = Object.freeze({
   Unavailable: "unavailable",
 });
 
+export const StoreUsageOutcome = Object.freeze({
+  Available: "available",
+  Forbidden: "forbidden",
+  Invalid: "invalid",
+  Unavailable: "unavailable",
+});
+
 export const SourceDescriptionOutcome = Object.freeze({
   Described: "described",
   Forbidden: "forbidden",
@@ -370,6 +391,7 @@ export const ServiceErrorCode = Object.freeze({
   UnknownService: "unknown_service",
   UnknownMethod: "unknown_method",
   WrongMode: "wrong_mode",
+  Internal: "internal",
   CallerUnavailable: "caller_unavailable",
   IdentityRequired: "identity_required",
 });
@@ -493,6 +515,33 @@ function writeCloseResult(out, v, depth) {
   esc(out, "outcome");
   out.ascii(": ");
   esc(out, v.outcome);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeMissingResult(out, v, depth) {
+  { const n = v.missing.length; if (n > 256) throw new Refusal("bad_value",0); }
+  if (Array.isArray(v.missing)) { for (const oaElement of v.missing) { if (typeof oaElement === "string") {
+  { const n = ENC.encode(oaElement).length; if (n < 1 || n > 128) throw new Refusal("bad_value",0); }
+  } } }
+  if (Array.isArray(v.missing)) { for (const oaElement of v.missing) { if (typeof oaElement === "string") {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(oaElement)) throw new Refusal("bad_value",0);
+  } } }
+    if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
+    if (v.outcome !== "answered" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "outcome");
+  out.ascii(": ");
+  esc(out, v.outcome);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "missing");
+  out.ascii(": ");
+  strs(out, v.missing, depth + 1);
   out.byte(0x0a);
   pad(out, depth);
   out.byte(0x7d);
@@ -647,6 +696,68 @@ function writeAbortResult(out, v, depth) {
   esc(out, "outcome");
   out.ascii(": ");
   esc(out, v.outcome);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeWriterUsage(out, v, depth) {
+  if (v.budget !== undefined && (typeof v.budget !== "bigint")) throw new Refusal("wrong_type", 0);
+  if (v.budget !== undefined && v.budget !== null && (v.budget < -9223372036854775808n || v.budget > 9223372036854775807n)) throw new Refusal("number_spelling", 0);
+  if (v.free < 0n || v.free > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.floor < 0n || v.floor > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.used < 0n || v.used > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.budget !== undefined && v.budget !== null) {
+  if (v.budget < 1n || v.budget > 9223372036854775807n) throw new Refusal("bad_value",0);
+  }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "free");
+  out.ascii(": ");
+  num(out, v.free);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "floor");
+  out.ascii(": ");
+  num(out, v.floor);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "used");
+  out.ascii(": ");
+  num(out, v.used);
+  if (v.budget !== undefined) {
+    out.byte(0x2c);
+    out.byte(0x0a);
+    pad(out, depth + 1);
+    esc(out, "budget");
+    out.ascii(": ");
+    num(out, v.budget);
+  }
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeWriterUsageResult(out, v, depth) {
+    if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
+    if (v.outcome !== "available" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "outcome");
+  out.ascii(": ");
+  esc(out, v.outcome);
+  if (v.usage !== undefined && v.usage !== null) {
+    out.byte(0x2c);
+    out.byte(0x0a);
+    pad(out, depth + 1);
+    esc(out, "usage");
+    out.ascii(": ");
+    writeWriterUsage(out, v.usage, depth + 1);
+  }
   out.byte(0x0a);
   pad(out, depth);
   out.byte(0x7d);
@@ -1448,6 +1559,101 @@ function writeRemoveResult(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeApplicationUsage(out, v, depth) {
+  if (v.bytes < 0n || v.bytes > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.count < 0n || v.count > 9223372036854775807n) throw new Refusal("bad_value",0);
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "holder");
+  out.ascii(": ");
+  writeHolder(out, v.holder, depth + 1);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "bytes");
+  out.ascii(": ");
+  num(out, v.bytes);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "count");
+  out.ascii(": ");
+  num(out, v.count);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeStoreUsage(out, v, depth) {
+  if (v.budget !== undefined && (typeof v.budget !== "bigint")) throw new Refusal("wrong_type", 0);
+  if (v.budget !== undefined && v.budget !== null && (v.budget < -9223372036854775808n || v.budget > 9223372036854775807n)) throw new Refusal("number_spelling", 0);
+  if (v.free < 0n || v.free > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.floor < 0n || v.floor > 9223372036854775807n) throw new Refusal("bad_value",0);
+  { const n = v.applications.length; if (n > 256) throw new Refusal("bad_value",0); }
+  if (v.unattributed < 0n || v.unattributed > 9223372036854775807n) throw new Refusal("bad_value",0);
+  if (v.budget !== undefined && v.budget !== null) {
+  if (v.budget < 1n || v.budget > 9223372036854775807n) throw new Refusal("bad_value",0);
+  }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "free");
+  out.ascii(": ");
+  num(out, v.free);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "floor");
+  out.ascii(": ");
+  num(out, v.floor);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "applications");
+  out.ascii(": ");
+  writeList(out, v.applications, depth + 1, writeApplicationUsage);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "unattributed");
+  out.ascii(": ");
+  num(out, v.unattributed);
+  if (v.budget !== undefined) {
+    out.byte(0x2c);
+    out.byte(0x0a);
+    pad(out, depth + 1);
+    esc(out, "budget");
+    out.ascii(": ");
+    num(out, v.budget);
+  }
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeStoreUsageResult(out, v, depth) {
+    if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
+    if (v.outcome !== "available" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "outcome");
+  out.ascii(": ");
+  esc(out, v.outcome);
+  if (v.usage !== undefined && v.usage !== null) {
+    out.byte(0x2c);
+    out.byte(0x0a);
+    pad(out, depth + 1);
+    esc(out, "usage");
+    out.ascii(": ");
+    writeStoreUsage(out, v.usage, depth + 1);
+  }
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeSourceDescription(out, v, depth) {
     if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
     if (v.outcome !== "described" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
@@ -1638,6 +1844,25 @@ function writeOAContentReaderCloseArguments(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeOAContentReaderMissingArguments(out, v, depth) {
+  { const n = v.digests.length; if (n < 1 || n > 256) throw new Refusal("bad_value",0); }
+  if (Array.isArray(v.digests)) { for (const oaElement of v.digests) { if (typeof oaElement === "string") {
+  { const n = ENC.encode(oaElement).length; if (n < 1 || n > 128) throw new Refusal("bad_value",0); }
+  } } }
+  if (Array.isArray(v.digests)) { for (const oaElement of v.digests) { if (typeof oaElement === "string") {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(oaElement)) throw new Refusal("bad_value",0);
+  } } }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "digests");
+  out.ascii(": ");
+  strs(out, v.digests, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeOAContentWriterBeginArguments(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x0a);
@@ -1707,6 +1932,11 @@ function writeOAContentWriterAbortArguments(out, v, depth) {
   esc(out, v.handle);
   out.byte(0x0a);
   pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAContentWriterUsageArguments(out, v, depth) {
+  out.byte(0x7b);
   out.byte(0x7d);
 }
 
@@ -1946,6 +2176,11 @@ function writeOAContentRemoverRemoveArguments(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeOAContentRemoverUsageArguments(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x7d);
+}
+
 function writeOAInventorySourceDescribeArguments(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x7d);
@@ -2018,6 +2253,8 @@ function writeOAInventorySourceRemoveArguments(out, v, depth) {
 }
 
 function writeOAServiceFrame(out, v, depth) {
+  if (v.timeoutMs !== undefined && (typeof v.timeoutMs !== "bigint")) throw new Refusal("wrong_type", 0);
+  if (v.timeoutMs !== undefined && v.timeoutMs !== null && (v.timeoutMs < -9223372036854775808n || v.timeoutMs > 9223372036854775807n)) throw new Refusal("number_spelling", 0);
   out.byte(0x7b);
   out.byte(0x0a);
   pad(out, depth + 1);
@@ -2042,6 +2279,14 @@ function writeOAServiceFrame(out, v, depth) {
   esc(out, "arguments");
   out.ascii(": ");
   for (const byte of (typeof v.arguments === "string" ? ENC.encode(v.arguments) : v.arguments)) out.byte(byte);
+  if (v.timeoutMs !== undefined) {
+    out.byte(0x2c);
+    out.byte(0x0a);
+    pad(out, depth + 1);
+    esc(out, "timeout_ms");
+    out.ascii(": ");
+    num(out, v.timeoutMs);
+  }
   out.byte(0x0a);
   pad(out, depth);
   out.byte(0x7d);
@@ -2137,6 +2382,18 @@ function writeOAContentReaderCloseResult(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeOAContentReaderMissingResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeMissingResult(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeOAContentWriterBeginResult(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x0a);
@@ -2180,6 +2437,18 @@ function writeOAContentWriterAbortResult(out, v, depth) {
   esc(out, "value");
   out.ascii(": ");
   writeAbortResult(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAContentWriterUsageResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeWriterUsageResult(out, v.value, depth + 1);
   out.byte(0x0a);
   pad(out, depth);
   out.byte(0x7d);
@@ -2336,6 +2605,18 @@ function writeOAContentRemoverRemoveResult(out, v, depth) {
   esc(out, "value");
   out.ascii(": ");
   writeRemoveResult(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAContentRemoverUsageResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeStoreUsageResult(out, v.value, depth + 1);
   out.byte(0x0a);
   pad(out, depth);
   out.byte(0x7d);
@@ -2841,6 +3122,13 @@ export function newCloseResult() {
   return { outcome: "" };
 }
 
+// missing lists, in the order asked with repeats removed, every asked digest
+// the store lacks and every asked digest the caller may not read; it is empty
+// for every outcome except answered.
+export function newMissingResult() {
+  return { outcome: "", missing: [] };
+}
+
 // Opaque staged upload bound to the receiving account/program scope and
 // provider lifetime. Size is the declared total; received counts bytes accepted
 // in order. Staged bytes are never findable or readable.
@@ -2877,6 +3165,22 @@ export function newCommitResult() {
 
 export function newAbortResult() {
   return { outcome: "" };
+}
+
+// free is the bytes the store's volume has free now, less the declared bytes
+// live uploads still need. floor is the free space Begin keeps on that volume
+// (STO-W14). used is the bytes of present objects the calling program committed
+// or names with an active declared hold, each object counted once (STO-W15).
+// budget is present exactly when the person set a per-app budget; it then
+// bounds used, the remaining bytes of the program's live uploads and a new
+// declared size.
+export function newWriterUsage() {
+  return { free: 0n, floor: 0n, used: 0n, budget: undefined };
+}
+
+// usage present exactly for available.
+export function newWriterUsageResult() {
+  return { outcome: "", usage: null };
 }
 
 // One observed change in provider journal order. Sequence increases within one
@@ -3078,6 +3382,25 @@ export function newRemoveResult() {
   return { outcome: "", holders: [] };
 }
 
+// One program's share of the store: bytes and count measure the present objects
+// it committed or names with an active declared hold, each counted once for
+// that program. An object two programs share counts for both.
+export function newApplicationUsage() {
+  return { holder: newHolder(), bytes: 0n, count: 0n };
+}
+
+// free and floor as WriterUsage. applications lists at most 256 programs,
+// largest first. unattributed is the bytes of present objects no program
+// committed or holds. budget is the person's per-app budget, absent when off.
+export function newStoreUsage() {
+  return { free: 0n, floor: 0n, applications: [], unattributed: 0n, budget: undefined };
+}
+
+// usage present exactly for available.
+export function newStoreUsageResult() {
+  return { outcome: "", usage: null };
+}
+
 // Refusals carry an empty name and empty lists. capabilities is an open list;
 // seeds snapshot, observe, verify, remove. stores carries every store the
 // source's discovery rules produced, present or not, with discovery errors.
@@ -3113,6 +3436,10 @@ function newOAContentReaderCloseArguments() {
   return { handle: "" };
 }
 
+function newOAContentReaderMissingArguments() {
+  return { digests: [] };
+}
+
 function newOAContentWriterBeginArguments() {
   return { request: "", digest: "", size: 0n };
 }
@@ -3127,6 +3454,10 @@ function newOAContentWriterCommitArguments() {
 
 function newOAContentWriterAbortArguments() {
   return { handle: "" };
+}
+
+function newOAContentWriterUsageArguments() {
+  return { };
 }
 
 function newOAContentChangesObserveArguments() {
@@ -3181,6 +3512,10 @@ function newOAContentRemoverRemoveArguments() {
   return { target: "" };
 }
 
+function newOAContentRemoverUsageArguments() {
+  return { };
+}
+
 function newOAInventorySourceDescribeArguments() {
   return { };
 }
@@ -3202,7 +3537,7 @@ function newOAInventorySourceRemoveArguments() {
 }
 
 function newOAServiceFrame() {
-  return { version: 0, service: "", method: "", arguments: "" };
+  return { version: 0, service: "", method: "", arguments: "", timeoutMs: undefined };
 }
 
 function newOAServiceReply() {
@@ -3225,6 +3560,10 @@ function newOAContentReaderCloseResult() {
   return { value: newCloseResult() };
 }
 
+function newOAContentReaderMissingResult() {
+  return { value: newMissingResult() };
+}
+
 function newOAContentWriterBeginResult() {
   return { value: newBeginResult() };
 }
@@ -3239,6 +3578,10 @@ function newOAContentWriterCommitResult() {
 
 function newOAContentWriterAbortResult() {
   return { value: newAbortResult() };
+}
+
+function newOAContentWriterUsageResult() {
+  return { value: newWriterUsageResult() };
 }
 
 function newOAContentChangesObserveResult() {
@@ -3291,6 +3634,10 @@ function newOAInventoryFindResult() {
 
 function newOAContentRemoverRemoveResult() {
   return { value: newRemoveResult() };
+}
+
+function newOAContentRemoverUsageResult() {
+  return { value: newStoreUsageResult() };
 }
 
 function newOAInventorySourceDescribeResult() {
@@ -3521,6 +3868,56 @@ function readCloseResult(r) {
   r.depth--;
   if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
     if (v.outcome !== "closed" && v.outcome !== "gap" && v.outcome !== "forbidden") { throw r.refuse("bad_enum"); }
+  return v;
+}
+
+function readMissingResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newMissingResult();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "outcome") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.outcome = r.string();
+      } else if (key === "missing") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.missing = r.strList();
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 3) >>> 0) !== 3) throw r.refuse("missing_field");
+  { const n = v.missing.length; if (n > 256) throw r.refuse("bad_value"); }
+  if (Array.isArray(v.missing)) { for (const oaElement of v.missing) { if (typeof oaElement === "string") {
+  { const n = ENC.encode(oaElement).length; if (n < 1 || n > 128) throw r.refuse("bad_value"); }
+  } } }
+  if (Array.isArray(v.missing)) { for (const oaElement of v.missing) { if (typeof oaElement === "string") {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(oaElement)) throw r.refuse("bad_value");
+  } } }
+    if (v.outcome !== "answered" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw r.refuse("bad_enum"); }
   return v;
 }
 
@@ -3780,6 +4177,105 @@ function readAbortResult(r) {
   r.depth--;
   if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
     if (v.outcome !== "aborted" && v.outcome !== "gap" && v.outcome !== "forbidden") { throw r.refuse("bad_enum"); }
+  return v;
+}
+
+function readWriterUsage(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newWriterUsage();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "free") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.free = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "floor") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.floor = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "used") {
+        if (seen & 4) throw r.refuse("duplicate_field");
+        seen |= 4;
+        v.used = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "budget") {
+        if (seen & 8) throw r.refuse("duplicate_field");
+        seen |= 8;
+        v.budget = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 7) >>> 0) !== 7) throw r.refuse("missing_field");
+  if (v.free < 0n || v.free > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.floor < 0n || v.floor > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.used < 0n || v.used > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.budget !== undefined && v.budget !== null) {
+  if (v.budget < 1n || v.budget > 9223372036854775807n) throw r.refuse("bad_value");
+  }
+  return v;
+}
+
+function readWriterUsageResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newWriterUsageResult();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "outcome") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.outcome = r.string();
+      } else if (key === "usage") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.usage = readWriterUsage(r);
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+    if (v.outcome !== "available" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw r.refuse("bad_enum"); }
   return v;
 }
 
@@ -4911,6 +5407,158 @@ function readRemoveResult(r) {
   return v;
 }
 
+function readApplicationUsage(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newApplicationUsage();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "holder") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.holder = readHolder(r);
+      } else if (key === "bytes") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.bytes = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "count") {
+        if (seen & 4) throw r.refuse("duplicate_field");
+        seen |= 4;
+        v.count = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 7) >>> 0) !== 7) throw r.refuse("missing_field");
+  if (v.bytes < 0n || v.bytes > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.count < 0n || v.count > 9223372036854775807n) throw r.refuse("bad_value");
+  return v;
+}
+
+function readStoreUsage(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newStoreUsage();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "free") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.free = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "floor") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.floor = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "applications") {
+        if (seen & 4) throw r.refuse("duplicate_field");
+        seen |= 4;
+        v.applications = readList(r, readApplicationUsage);
+      } else if (key === "unattributed") {
+        if (seen & 8) throw r.refuse("duplicate_field");
+        seen |= 8;
+        v.unattributed = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else if (key === "budget") {
+        if (seen & 16) throw r.refuse("duplicate_field");
+        seen |= 16;
+        v.budget = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 15) >>> 0) !== 15) throw r.refuse("missing_field");
+  if (v.free < 0n || v.free > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.floor < 0n || v.floor > 9223372036854775807n) throw r.refuse("bad_value");
+  { const n = v.applications.length; if (n > 256) throw r.refuse("bad_value"); }
+  if (v.unattributed < 0n || v.unattributed > 9223372036854775807n) throw r.refuse("bad_value");
+  if (v.budget !== undefined && v.budget !== null) {
+  if (v.budget < 1n || v.budget > 9223372036854775807n) throw r.refuse("bad_value");
+  }
+  return v;
+}
+
+function readStoreUsageResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newStoreUsageResult();
+  let seen = 0;
+  r.ws();
+  const unknownKeys = new Set();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "outcome") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.outcome = r.string();
+      } else if (key === "usage") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.usage = readStoreUsage(r);
+      } else {
+        if (unknownKeys.has(key)) throw r.refuse("duplicate_key");
+        unknownKeys.add(key);
+        r.skipValue();
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+    if (v.outcome !== "available" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw r.refuse("bad_enum"); }
+  return v;
+}
+
 function readSourceDescription(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -5196,6 +5844,48 @@ function readOAContentReaderCloseArguments(r) {
   return v;
 }
 
+function readOAContentReaderMissingArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentReaderMissingArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "digests") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.digests = r.strList();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  { const n = v.digests.length; if (n < 1 || n > 256) throw r.refuse("bad_value"); }
+  if (Array.isArray(v.digests)) { for (const oaElement of v.digests) { if (typeof oaElement === "string") {
+  { const n = ENC.encode(oaElement).length; if (n < 1 || n > 128) throw r.refuse("bad_value"); }
+  } } }
+  if (Array.isArray(v.digests)) { for (const oaElement of v.digests) { if (typeof oaElement === "string") {
+  if (/[\u0000-\u001f\u007f-\u009f]/.test(oaElement)) throw r.refuse("bad_value");
+  } } }
+  return v;
+}
+
 function readOAContentWriterBeginArguments(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -5349,6 +6039,37 @@ function readOAContentWriterAbortArguments(r) {
   r.pos++;
   r.depth--;
   if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAContentWriterUsageArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentWriterUsageArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (false) {
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
   return v;
 }
 
@@ -5860,6 +6581,37 @@ function readOAContentRemoverRemoveArguments(r) {
   return v;
 }
 
+function readOAContentRemoverUsageArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentRemoverUsageArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (false) {
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  return v;
+}
+
 function readOAInventorySourceDescribeArguments(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -6075,6 +6827,10 @@ function readOAServiceFrame(r) {
         if (seen & 8) throw r.refuse("duplicate_field");
         seen |= 8;
         v.arguments = r.rawValue();
+      } else if (key === "timeout_ms") {
+        if (seen & 16) throw r.refuse("duplicate_field");
+        seen |= 16;
+        v.timeoutMs = r.integer(-9223372036854775808n, 9223372036854775807n);
       } else {
         throw r.refuse("unknown_field");
       }
@@ -6285,6 +7041,41 @@ function readOAContentReaderCloseResult(r) {
   return v;
 }
 
+function readOAContentReaderMissingResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentReaderMissingResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readMissingResult(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
 function readOAContentWriterBeginResult(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -6410,6 +7201,41 @@ function readOAContentWriterAbortResult(r) {
         if (seen & 1) throw r.refuse("duplicate_field");
         seen |= 1;
         v.value = readAbortResult(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAContentWriterUsageResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentWriterUsageResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readWriterUsageResult(r);
       } else {
         throw r.refuse("unknown_field");
       }
@@ -6880,6 +7706,41 @@ function readOAContentRemoverRemoveResult(r) {
   return v;
 }
 
+function readOAContentRemoverUsageResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAContentRemoverUsageResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readStoreUsageResult(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
 function readOAInventorySourceDescribeResult(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -7070,12 +7931,15 @@ const JSON_RECORDS = Object.freeze({
   Chunk: [writeChunk, readChunk],
   ReadResult: [writeReadResult, readReadResult],
   CloseResult: [writeCloseResult, readCloseResult],
+  MissingResult: [writeMissingResult, readMissingResult],
   Upload: [writeUpload, readUpload],
   Stored: [writeStored, readStored],
   BeginResult: [writeBeginResult, readBeginResult],
   AppendResult: [writeAppendResult, readAppendResult],
   CommitResult: [writeCommitResult, readCommitResult],
   AbortResult: [writeAbortResult, readAbortResult],
+  WriterUsage: [writeWriterUsage, readWriterUsage],
+  WriterUsageResult: [writeWriterUsageResult, readWriterUsageResult],
   Change: [writeChange, readChange],
   ChangePage: [writeChangePage, readChangePage],
   ListedObject: [writeListedObject, readListedObject],
@@ -7099,6 +7963,9 @@ const JSON_RECORDS = Object.freeze({
   ObjectHolders: [writeObjectHolders, readObjectHolders],
   InventoryPage: [writeInventoryPage, readInventoryPage],
   RemoveResult: [writeRemoveResult, readRemoveResult],
+  ApplicationUsage: [writeApplicationUsage, readApplicationUsage],
+  StoreUsage: [writeStoreUsage, readStoreUsage],
+  StoreUsageResult: [writeStoreUsageResult, readStoreUsageResult],
   SourceDescription: [writeSourceDescription, readSourceDescription],
   SourceChange: [writeSourceChange, readSourceChange],
   SourcePage: [writeSourcePage, readSourcePage],
@@ -7127,7 +7994,7 @@ export function fromJson(kind, data) {
 }
 
 // refusals is in the order two of them are chosen between.
-const refusals = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "trailing_bytes"];
+const refusals = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "bad_value", "trailing_bytes"];
 
 function refusalRank(word) {
   return refusals.indexOf(word);
@@ -7181,7 +8048,7 @@ function _serviceCheck(kind, value, depth = 0) {
     if (valid) for (const [name,type,omit] of fields) {
       if (!Object.hasOwn(value,name)) throw new Refusal("missing_field",0);
       const item = value[name];
-      if (omit === "absent" && item === null) continue;
+      if (omit === "absent" && (["i32","i64","bool"].includes(type) ? item === undefined : item === null)) continue;
       _serviceCheck(type,item,depth+1);
     }
   }
@@ -7194,12 +8061,15 @@ _serviceRecords["OpenResult"] = [["outcome","string","never"],["resource","Resou
 _serviceRecords["Chunk"] = [["offset","i64","never"],["total","i64","never"],["data","binary","never"],["eof","bool","never"],];
 _serviceRecords["ReadResult"] = [["outcome","string","never"],["chunk","Chunk","absent"],];
 _serviceRecords["CloseResult"] = [["outcome","string","never"],];
+_serviceRecords["MissingResult"] = [["outcome","string","never"],["missing","list<string>","never"],];
 _serviceRecords["Upload"] = [["handle","string","never"],["digest","string","never"],["size","i64","never"],["received","i64","never"],];
 _serviceRecords["Stored"] = [["digest","string","never"],["size","i64","never"],["evidence","string","never"],];
 _serviceRecords["BeginResult"] = [["outcome","string","never"],["upload","Upload","absent"],["stored","Stored","absent"],["limit","i64","never"],];
 _serviceRecords["AppendResult"] = [["outcome","string","never"],["received","i64","never"],];
 _serviceRecords["CommitResult"] = [["outcome","string","never"],["stored","Stored","absent"],["received","i64","never"],];
 _serviceRecords["AbortResult"] = [["outcome","string","never"],];
+_serviceRecords["WriterUsage"] = [["free","i64","never"],["floor","i64","never"],["used","i64","never"],["budget","i64","absent"],];
+_serviceRecords["WriterUsageResult"] = [["outcome","string","never"],["usage","WriterUsage","absent"],];
 _serviceRecords["Change"] = [["sequence","i64","never"],["kind","string","never"],["digest","string","never"],["size","i64","never"],];
 _serviceRecords["ChangePage"] = [["outcome","string","never"],["changes","list<Change>","never"],["next","string","never"],["atEnd","bool","never"],];
 _serviceRecords["ListedObject"] = [["digest","string","never"],["size","i64","never"],];
@@ -7223,16 +8093,21 @@ _serviceRecords["ManifestHolders"] = [["manifest","Manifest","never"],["holds","
 _serviceRecords["ObjectHolders"] = [["object","Object","never"],["store","string","never"],["holds","list<Hold>","never"],];
 _serviceRecords["InventoryPage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],["graceMs","i64","never"],["auditRetentionMs","i64","never"],];
 _serviceRecords["RemoveResult"] = [["outcome","string","never"],["holders","list<Holder>","never"],];
+_serviceRecords["ApplicationUsage"] = [["holder","Holder","never"],["bytes","i64","never"],["count","i64","never"],];
+_serviceRecords["StoreUsage"] = [["free","i64","never"],["floor","i64","never"],["applications","list<ApplicationUsage>","never"],["unattributed","i64","never"],["budget","i64","absent"],];
+_serviceRecords["StoreUsageResult"] = [["outcome","string","never"],["usage","StoreUsage","absent"],];
 _serviceRecords["SourceDescription"] = [["outcome","string","never"],["name","string","never"],["stores","list<Store>","never"],["schemes","list<string>","never"],["capabilities","list<string>","never"],];
 _serviceRecords["SourceChange"] = [["sequence","i64","never"],["kind","string","never"],["target","string","never"],["hold","Hold","absent"],["store","Store","absent"],];
 _serviceRecords["SourcePage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["changes","list<SourceChange>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],];
 _serviceRecords["OAContentReaderOpenArguments"] = [["digest","string","never"],];
 _serviceRecords["OAContentReaderReadArguments"] = [["handle","string","never"],["offset","i64","never"],["maxBytes","i64","never"],];
 _serviceRecords["OAContentReaderCloseArguments"] = [["handle","string","never"],];
+_serviceRecords["OAContentReaderMissingArguments"] = [["digests","list<string>","never"],];
 _serviceRecords["OAContentWriterBeginArguments"] = [["request","string","never"],["digest","string","never"],["size","i64","never"],];
 _serviceRecords["OAContentWriterAppendArguments"] = [["handle","string","never"],["offset","i64","never"],["data","binary","never"],];
 _serviceRecords["OAContentWriterCommitArguments"] = [["handle","string","never"],];
 _serviceRecords["OAContentWriterAbortArguments"] = [["handle","string","never"],];
+_serviceRecords["OAContentWriterUsageArguments"] = [];
 _serviceRecords["OAContentChangesObserveArguments"] = [["cursor","string","never"],["maxChanges","i64","never"],["waitMs","i64","never"],];
 _serviceRecords["OAContentChangesListArguments"] = [["continuation","string","never"],["limit","i64","never"],];
 _serviceRecords["OAHoldsHoldArguments"] = [["request","string","never"],["target","string","never"],["purpose","string","never"],["lifetime","string","never"],["leaseMs","i64","never"],];
@@ -7246,21 +8121,24 @@ _serviceRecords["OAInventoryHoldersArguments"] = [["target","string","never"],];
 _serviceRecords["OAInventoryUnheldArguments"] = [["continuation","string","never"],["limit","i64","never"],];
 _serviceRecords["OAInventoryFindArguments"] = [["digest","string","never"],];
 _serviceRecords["OAContentRemoverRemoveArguments"] = [["target","string","never"],];
+_serviceRecords["OAContentRemoverUsageArguments"] = [];
 _serviceRecords["OAInventorySourceDescribeArguments"] = [];
 _serviceRecords["OAInventorySourceSnapshotArguments"] = [["continuation","string","never"],["limit","i64","never"],];
 _serviceRecords["OAInventorySourceObserveArguments"] = [["cursor","string","never"],["maxChanges","i64","never"],["waitMs","i64","never"],];
 _serviceRecords["OAInventorySourceVerifyArguments"] = [["target","string","never"],];
 _serviceRecords["OAInventorySourceRemoveArguments"] = [["target","string","never"],];
-_serviceRecords["OAServiceFrame"] = [["version","i32","never"],["service","string","never"],["method","string","never"],["arguments","json","never"],];
+_serviceRecords["OAServiceFrame"] = [["version","i32","never"],["service","string","never"],["method","string","never"],["arguments","json","never"],["timeoutMs","i64","absent"],];
 _serviceRecords["OAServiceReply"] = [["version","i32","never"],["service","string","never"],["method","string","never"],["ok","bool","never"],["payload","json","never"],];
 _serviceRecords["OAServiceError"] = [["code","string","never"],["message","string","never"],];
 _serviceRecords["OAContentReaderOpenResult"] = [["value","OpenResult","never"],];
 _serviceRecords["OAContentReaderReadResult"] = [["value","ReadResult","never"],];
 _serviceRecords["OAContentReaderCloseResult"] = [["value","CloseResult","never"],];
+_serviceRecords["OAContentReaderMissingResult"] = [["value","MissingResult","never"],];
 _serviceRecords["OAContentWriterBeginResult"] = [["value","BeginResult","never"],];
 _serviceRecords["OAContentWriterAppendResult"] = [["value","AppendResult","never"],];
 _serviceRecords["OAContentWriterCommitResult"] = [["value","CommitResult","never"],];
 _serviceRecords["OAContentWriterAbortResult"] = [["value","AbortResult","never"],];
+_serviceRecords["OAContentWriterUsageResult"] = [["value","WriterUsageResult","never"],];
 _serviceRecords["OAContentChangesObserveResult"] = [["value","ChangePage","never"],];
 _serviceRecords["OAContentChangesListResult"] = [["value","ListingPage","never"],];
 _serviceRecords["OAHoldsHoldResult"] = [["value","HoldResult","never"],];
@@ -7274,18 +8152,31 @@ _serviceRecords["OAInventoryHoldersResult"] = [["value","InventoryPage","never"]
 _serviceRecords["OAInventoryUnheldResult"] = [["value","InventoryPage","never"],];
 _serviceRecords["OAInventoryFindResult"] = [["value","InventoryPage","never"],];
 _serviceRecords["OAContentRemoverRemoveResult"] = [["value","RemoveResult","never"],];
+_serviceRecords["OAContentRemoverUsageResult"] = [["value","StoreUsageResult","never"],];
 _serviceRecords["OAInventorySourceDescribeResult"] = [["value","SourceDescription","never"],];
 _serviceRecords["OAInventorySourceSnapshotResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceObserveResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceVerifyResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceRemoveResult"] = [["value","RemoveResult","never"],];
 
-function _serviceRequest(service, method, argumentsBytes) {
+function _serviceRequest(service, method, argumentsBytes, timeoutMs) {
   return _serviceEncode(writeOAServiceFrame, {
-    version:1, service, method, arguments:new TextDecoder("utf-8",{fatal:true}).decode(argumentsBytes)
+    version:1, service, method, arguments:new TextDecoder("utf-8",{fatal:true}).decode(argumentsBytes), timeoutMs
   },0);
 }
 
+function _serviceExchange(transport, frame, service, method, argumentsBytes) {
+  const timedExchange = transport.exchangeFrameTimed;
+  if (typeof timedExchange !== "function") return transport.exchangeFrame(frame);
+  const timed = _serviceRequest(service, method, argumentsBytes, 0n);
+  const decoded = _serviceDecode(readOAServiceFrame, timed, 0);
+  // The generated depth-zero writer ends its last member with 0, LF, and }.
+  const at = timed.length - 3;
+  if (decoded.timeoutMs !== 0n || timed[at] !== 0x30 || timed[at+1] !== 0x0a || timed[at+2] !== 0x7d) {
+    throw new Refusal("malformed", Math.max(0,at));
+  }
+  return timedExchange.call(transport, frame, timed.subarray(0,at), timed.subarray(at+1));
+}
 function _serviceResponse(frame, service, method) {
   if (!(frame instanceof Uint8Array)) throw new TypeError("transport frame must be Uint8Array");
   const reply = _serviceDecode(readOAServiceReply, frame, 0);
@@ -7309,7 +8200,8 @@ export class ContentReaderClient {
     const _payload = _serviceEncode(writeOAContentReaderOpenArguments, _args, 1);
     _serviceDecode(readOAContentReaderOpenArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-reader@1", "Open", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-reader@1", "Open");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-reader@1", "Open", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-reader@1", "Open");
     const _result = _serviceDecode(readOAContentReaderOpenResult, _reply, 1);
     if ((_result.value.outcome === "opened") !== (_result.value.resource !== undefined && _result.value.resource !== null)) throw new ServiceError("invalid_result", "");
     return _result.value;
@@ -7324,7 +8216,8 @@ export class ContentReaderClient {
     const _payload = _serviceEncode(writeOAContentReaderReadArguments, _args, 1);
     _serviceDecode(readOAContentReaderReadArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-reader@1", "Read", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-reader@1", "Read");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-reader@1", "Read", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-reader@1", "Read");
     const _result = _serviceDecode(readOAContentReaderReadResult, _reply, 1);
     if ((_result.value.outcome === "data") !== (_result.value.chunk !== undefined && _result.value.chunk !== null)){
 if(_result.value.chunk!==undefined&&_result.value.chunk!==null){
@@ -7341,8 +8234,22 @@ throw new ServiceError("invalid_result", "");}
     const _payload = _serviceEncode(writeOAContentReaderCloseArguments, _args, 1);
     _serviceDecode(readOAContentReaderCloseArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-reader@1", "Close", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-reader@1", "Close");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-reader@1", "Close", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-reader@1", "Close");
     const _result = _serviceDecode(readOAContentReaderCloseResult, _reply, 1);
+    return _result.value;
+  }
+
+  async missing(digests) {
+    const _args = newOAContentReaderMissingArguments();
+    _args.digests = digests;
+    _serviceCheck("OAContentReaderMissingArguments", _args);
+    const _payload = _serviceEncode(writeOAContentReaderMissingArguments, _args, 1);
+    _serviceDecode(readOAContentReaderMissingArguments, _payload, 1);
+    const _request = _serviceRequest("abstraction.storage/content-reader@1", "Missing", _payload);
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-reader@1", "Missing", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-reader@1", "Missing");
+    const _result = _serviceDecode(readOAContentReaderMissingResult, _reply, 1);
     return _result.value;
   }
 }
@@ -7360,7 +8267,8 @@ export class ContentWriterClient {
     const _payload = _serviceEncode(writeOAContentWriterBeginArguments, _args, 1);
     _serviceDecode(readOAContentWriterBeginArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-writer@1", "Begin", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-writer@1", "Begin");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-writer@1", "Begin", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-writer@1", "Begin");
     const _result = _serviceDecode(readOAContentWriterBeginResult, _reply, 1);
     if ((_result.value.outcome === "started") !== (_result.value.upload !== undefined && _result.value.upload !== null)) throw new ServiceError("invalid_result", "");
     return _result.value;
@@ -7375,7 +8283,8 @@ export class ContentWriterClient {
     const _payload = _serviceEncode(writeOAContentWriterAppendArguments, _args, 1);
     _serviceDecode(readOAContentWriterAppendArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-writer@1", "Append", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-writer@1", "Append");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-writer@1", "Append", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-writer@1", "Append");
     const _result = _serviceDecode(readOAContentWriterAppendResult, _reply, 1);
     return _result.value;
   }
@@ -7387,7 +8296,8 @@ export class ContentWriterClient {
     const _payload = _serviceEncode(writeOAContentWriterCommitArguments, _args, 1);
     _serviceDecode(readOAContentWriterCommitArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-writer@1", "Commit", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-writer@1", "Commit");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-writer@1", "Commit", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-writer@1", "Commit");
     const _result = _serviceDecode(readOAContentWriterCommitResult, _reply, 1);
     if ((_result.value.outcome === "committed") !== (_result.value.stored !== undefined && _result.value.stored !== null)) throw new ServiceError("invalid_result", "");
     return _result.value;
@@ -7400,8 +8310,22 @@ export class ContentWriterClient {
     const _payload = _serviceEncode(writeOAContentWriterAbortArguments, _args, 1);
     _serviceDecode(readOAContentWriterAbortArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-writer@1", "Abort", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-writer@1", "Abort");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-writer@1", "Abort", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-writer@1", "Abort");
     const _result = _serviceDecode(readOAContentWriterAbortResult, _reply, 1);
+    return _result.value;
+  }
+
+  async usage() {
+    const _args = newOAContentWriterUsageArguments();
+    _serviceCheck("OAContentWriterUsageArguments", _args);
+    const _payload = _serviceEncode(writeOAContentWriterUsageArguments, _args, 1);
+    _serviceDecode(readOAContentWriterUsageArguments, _payload, 1);
+    const _request = _serviceRequest("abstraction.storage/content-writer@1", "Usage", _payload);
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-writer@1", "Usage", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-writer@1", "Usage");
+    const _result = _serviceDecode(readOAContentWriterUsageResult, _reply, 1);
+    if ((_result.value.outcome === "available") !== (_result.value.usage !== undefined && _result.value.usage !== null)) throw new ServiceError("invalid_result", "");
     return _result.value;
   }
 }
@@ -7419,7 +8343,8 @@ export class ContentChangesClient {
     const _payload = _serviceEncode(writeOAContentChangesObserveArguments, _args, 1);
     _serviceDecode(readOAContentChangesObserveArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-changes@1", "Observe", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-changes@1", "Observe");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-changes@1", "Observe", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-changes@1", "Observe");
     const _result = _serviceDecode(readOAContentChangesObserveResult, _reply, 1);
     return _result.value;
   }
@@ -7432,7 +8357,8 @@ export class ContentChangesClient {
     const _payload = _serviceEncode(writeOAContentChangesListArguments, _args, 1);
     _serviceDecode(readOAContentChangesListArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-changes@1", "List", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-changes@1", "List");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-changes@1", "List", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-changes@1", "List");
     const _result = _serviceDecode(readOAContentChangesListResult, _reply, 1);
     return _result.value;
   }
@@ -7453,7 +8379,8 @@ export class HoldsClient {
     const _payload = _serviceEncode(writeOAHoldsHoldArguments, _args, 1);
     _serviceDecode(readOAHoldsHoldArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/holds@1", "Hold", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/holds@1", "Hold");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/holds@1", "Hold", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/holds@1", "Hold");
     const _result = _serviceDecode(readOAHoldsHoldResult, _reply, 1);
     return _result.value;
   }
@@ -7465,7 +8392,8 @@ export class HoldsClient {
     const _payload = _serviceEncode(writeOAHoldsReleaseArguments, _args, 1);
     _serviceDecode(readOAHoldsReleaseArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/holds@1", "Release", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/holds@1", "Release");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/holds@1", "Release", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/holds@1", "Release");
     const _result = _serviceDecode(readOAHoldsReleaseResult, _reply, 1);
     return _result.value;
   }
@@ -7478,7 +8406,8 @@ export class HoldsClient {
     const _payload = _serviceEncode(writeOAHoldsRenewArguments, _args, 1);
     _serviceDecode(readOAHoldsRenewArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/holds@1", "Renew", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/holds@1", "Renew");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/holds@1", "Renew", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/holds@1", "Renew");
     const _result = _serviceDecode(readOAHoldsRenewResult, _reply, 1);
     return _result.value;
   }
@@ -7495,7 +8424,8 @@ export class ManifestsClient {
     const _payload = _serviceEncode(writeOAManifestsDescribeArguments, _args, 1);
     _serviceDecode(readOAManifestsDescribeArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/manifests@1", "Describe", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/manifests@1", "Describe");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/manifests@1", "Describe", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/manifests@1", "Describe");
     const _result = _serviceDecode(readOAManifestsDescribeResult, _reply, 1);
     return _result.value;
   }
@@ -7508,7 +8438,8 @@ export class ManifestsClient {
     const _payload = _serviceEncode(writeOAManifestsPublishArguments, _args, 1);
     _serviceDecode(readOAManifestsPublishArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/manifests@1", "Publish", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/manifests@1", "Publish");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/manifests@1", "Publish", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/manifests@1", "Publish");
     const _result = _serviceDecode(readOAManifestsPublishResult, _reply, 1);
     return _result.value;
   }
@@ -7526,7 +8457,8 @@ export class InventoryClient {
     const _payload = _serviceEncode(writeOAInventoryListArguments, _args, 1);
     _serviceDecode(readOAInventoryListArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory@1", "List", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory@1", "List");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory@1", "List", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "List");
     const _result = _serviceDecode(readOAInventoryListResult, _reply, 1);
     return _result.value;
   }
@@ -7540,7 +8472,8 @@ export class InventoryClient {
     const _payload = _serviceEncode(writeOAInventoryListStoreArguments, _args, 1);
     _serviceDecode(readOAInventoryListStoreArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory@1", "ListStore", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory@1", "ListStore");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory@1", "ListStore", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "ListStore");
     const _result = _serviceDecode(readOAInventoryListStoreResult, _reply, 1);
     return _result.value;
   }
@@ -7552,7 +8485,8 @@ export class InventoryClient {
     const _payload = _serviceEncode(writeOAInventoryHoldersArguments, _args, 1);
     _serviceDecode(readOAInventoryHoldersArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory@1", "Holders", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory@1", "Holders");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory@1", "Holders", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "Holders");
     const _result = _serviceDecode(readOAInventoryHoldersResult, _reply, 1);
     return _result.value;
   }
@@ -7565,7 +8499,8 @@ export class InventoryClient {
     const _payload = _serviceEncode(writeOAInventoryUnheldArguments, _args, 1);
     _serviceDecode(readOAInventoryUnheldArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory@1", "Unheld", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory@1", "Unheld");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory@1", "Unheld", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "Unheld");
     const _result = _serviceDecode(readOAInventoryUnheldResult, _reply, 1);
     return _result.value;
   }
@@ -7577,7 +8512,8 @@ export class InventoryClient {
     const _payload = _serviceEncode(writeOAInventoryFindArguments, _args, 1);
     _serviceDecode(readOAInventoryFindArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory@1", "Find", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory@1", "Find");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory@1", "Find", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "Find");
     const _result = _serviceDecode(readOAInventoryFindResult, _reply, 1);
     return _result.value;
   }
@@ -7594,8 +8530,22 @@ export class ContentRemoverClient {
     const _payload = _serviceEncode(writeOAContentRemoverRemoveArguments, _args, 1);
     _serviceDecode(readOAContentRemoverRemoveArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/content-remover@1", "Remove", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/content-remover@1", "Remove");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-remover@1", "Remove", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-remover@1", "Remove");
     const _result = _serviceDecode(readOAContentRemoverRemoveResult, _reply, 1);
+    return _result.value;
+  }
+
+  async usage() {
+    const _args = newOAContentRemoverUsageArguments();
+    _serviceCheck("OAContentRemoverUsageArguments", _args);
+    const _payload = _serviceEncode(writeOAContentRemoverUsageArguments, _args, 1);
+    _serviceDecode(readOAContentRemoverUsageArguments, _payload, 1);
+    const _request = _serviceRequest("abstraction.storage/content-remover@1", "Usage", _payload);
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/content-remover@1", "Usage", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/content-remover@1", "Usage");
+    const _result = _serviceDecode(readOAContentRemoverUsageResult, _reply, 1);
+    if ((_result.value.outcome === "available") !== (_result.value.usage !== undefined && _result.value.usage !== null)) throw new ServiceError("invalid_result", "");
     return _result.value;
   }
 }
@@ -7610,7 +8560,8 @@ export class InventorySourceClient {
     const _payload = _serviceEncode(writeOAInventorySourceDescribeArguments, _args, 1);
     _serviceDecode(readOAInventorySourceDescribeArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory-source@1", "Describe", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory-source@1", "Describe");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory-source@1", "Describe", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Describe");
     const _result = _serviceDecode(readOAInventorySourceDescribeResult, _reply, 1);
     return _result.value;
   }
@@ -7623,7 +8574,8 @@ export class InventorySourceClient {
     const _payload = _serviceEncode(writeOAInventorySourceSnapshotArguments, _args, 1);
     _serviceDecode(readOAInventorySourceSnapshotArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory-source@1", "Snapshot", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory-source@1", "Snapshot");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory-source@1", "Snapshot", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Snapshot");
     const _result = _serviceDecode(readOAInventorySourceSnapshotResult, _reply, 1);
     return _result.value;
   }
@@ -7637,7 +8589,8 @@ export class InventorySourceClient {
     const _payload = _serviceEncode(writeOAInventorySourceObserveArguments, _args, 1);
     _serviceDecode(readOAInventorySourceObserveArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory-source@1", "Observe", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory-source@1", "Observe");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory-source@1", "Observe", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Observe");
     const _result = _serviceDecode(readOAInventorySourceObserveResult, _reply, 1);
     return _result.value;
   }
@@ -7649,7 +8602,8 @@ export class InventorySourceClient {
     const _payload = _serviceEncode(writeOAInventorySourceVerifyArguments, _args, 1);
     _serviceDecode(readOAInventorySourceVerifyArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory-source@1", "Verify", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory-source@1", "Verify");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory-source@1", "Verify", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Verify");
     const _result = _serviceDecode(readOAInventorySourceVerifyResult, _reply, 1);
     return _result.value;
   }
@@ -7661,12 +8615,92 @@ export class InventorySourceClient {
     const _payload = _serviceEncode(writeOAInventorySourceRemoveArguments, _args, 1);
     _serviceDecode(readOAInventorySourceRemoveArguments, _payload, 1);
     const _request = _serviceRequest("abstraction.storage/inventory-source@1", "Remove", _payload);
-    const _reply = _serviceResponse(await this._transport.exchangeFrame(_request), "abstraction.storage/inventory-source@1", "Remove");
+    const _frame = await _serviceExchange(this._transport, _request, "abstraction.storage/inventory-source@1", "Remove", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Remove");
     const _result = _serviceDecode(readOAInventorySourceRemoveResult, _reply, 1);
     return _result.value;
   }
 }
 export const InventorySourceService = Object.freeze({wireName:"abstraction.storage/inventory-source@1",Client:InventorySourceClient});
+
+/** A fresh key for the keyed methods of abstraction.storage/content-writer@1, abstraction.storage/holds@1, abstraction.storage/manifests@1: 32 base64url characters from 24 random bytes. Keep the key to retry the same request; a new operation needs a new key. */
+export function newIdempotencyKey() {
+  const nonce = globalThis.crypto.getRandomValues(new Uint8Array(24));
+  const text = btoa(String.fromCharCode(...nonce)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  return text;
+}
+
+/** The contract identity resolveStorage requests. */
+export const storageContract = "abstraction.storage/content-reader@1";
+/** Bind abstraction.storage/content-reader@1 through a facade Machine. Read-only bounded access through configured native Store+Local adapters. */
+export async function resolveStorage(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageContract, {guarantees, scope});
+  return new ContentReaderClient(binding);
+}
+
+/** The contract identity resolveStorageWriter requests. */
+export const storageWriterContract = "abstraction.storage/content-writer@1";
+/** Bind abstraction.storage/content-writer@1 through a facade Machine. [ContentWriter](https://openabstractions.github.io/reference.html#concept-storage.content-writer-service): Bounded authorized writes through configured native Store+Local+Writable adapters. */
+export async function resolveStorageWriter(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageWriterContract, {guarantees, scope});
+  return new ContentWriterClient(binding);
+}
+
+/** The contract identity resolveStorageChanges requests. */
+export const storageChangesContract = "abstraction.storage/content-changes@1";
+/** Bind abstraction.storage/content-changes@1 through a facade Machine. Bounded authorized observation of objects a content store gains or loses. */
+export async function resolveStorageChanges(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageChangesContract, {guarantees, scope, waitMs: 30000});
+  return new ContentChangesClient(binding);
+}
+
+/** The contract identity resolveStorageHolds requests. */
+export const storageHoldsContract = "abstraction.storage/holds@1";
+/** Bind abstraction.storage/holds@1 through a facade Machine. Declared holds of the bound program. */
+export async function resolveStorageHolds(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageHoldsContract, {guarantees, scope});
+  return new HoldsClient(binding);
+}
+
+/** The contract identity resolveStorageManifests requests. */
+export const storageManifestsContract = "abstraction.storage/manifests@1";
+/** Bind abstraction.storage/manifests@1 through a facade Machine. Manifests the service knows: published by programs, imported from designated sources, or created by delivery. */
+export async function resolveStorageManifests(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageManifestsContract, {guarantees, scope});
+  return new ManifestsClient(binding);
+}
+
+/** The contract identity resolveStorageInventory requests. */
+export const storageInventoryContract = "abstraction.storage/inventory@1";
+/** Bind abstraction.storage/inventory@1 through a facade Machine. What the machine holds and who depends on it. */
+export async function resolveStorageInventory(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageInventoryContract, {guarantees, scope});
+  return new InventoryClient(binding);
+}
+
+/** The contract identity resolveStorageRemover requests. */
+export const storageRemoverContract = "abstraction.storage/content-remover@1";
+/** Bind abstraction.storage/content-remover@1 through a facade Machine. */
+export async function resolveStorageRemover(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageRemoverContract, {guarantees, scope});
+  return new ContentRemoverClient(binding);
+}
+
+/** The contract identity resolveStorageRemovalInventory requests. */
+export const storageRemovalInventoryContract = "abstraction.storage/inventory-source@1";
+/** Bind abstraction.storage/inventory-source@1 through a facade Machine. A provider the runtime reads. */
+export async function resolveStorageRemovalInventory(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageRemovalInventoryContract, {guarantees, scope, waitMs: 30000});
+  return new InventorySourceClient(binding);
+}
 
 const _namedRecords = Object.create(null);
 _namedRecords["Resource"] = [["handle","string","never"],["digest","string","never"],["size","i64","never"],["verification","string","never"],];
@@ -7674,12 +8708,15 @@ _namedRecords["OpenResult"] = [["outcome","string","never"],["resource","Resourc
 _namedRecords["Chunk"] = [["offset","i64","never"],["total","i64","never"],["data","binary","never"],["eof","bool","never"],];
 _namedRecords["ReadResult"] = [["outcome","string","never"],["chunk","Chunk","absent"],];
 _namedRecords["CloseResult"] = [["outcome","string","never"],];
+_namedRecords["MissingResult"] = [["outcome","string","never"],["missing","list<string>","never"],];
 _namedRecords["Upload"] = [["handle","string","never"],["digest","string","never"],["size","i64","never"],["received","i64","never"],];
 _namedRecords["Stored"] = [["digest","string","never"],["size","i64","never"],["evidence","string","never"],];
 _namedRecords["BeginResult"] = [["outcome","string","never"],["upload","Upload","absent"],["stored","Stored","absent"],["limit","i64","never"],];
 _namedRecords["AppendResult"] = [["outcome","string","never"],["received","i64","never"],];
 _namedRecords["CommitResult"] = [["outcome","string","never"],["stored","Stored","absent"],["received","i64","never"],];
 _namedRecords["AbortResult"] = [["outcome","string","never"],];
+_namedRecords["WriterUsage"] = [["free","i64","never"],["floor","i64","never"],["used","i64","never"],["budget","i64","absent"],];
+_namedRecords["WriterUsageResult"] = [["outcome","string","never"],["usage","WriterUsage","absent"],];
 _namedRecords["Change"] = [["sequence","i64","never"],["kind","string","never"],["digest","string","never"],["size","i64","never"],];
 _namedRecords["ChangePage"] = [["outcome","string","never"],["changes","list<Change>","never"],["next","string","never"],["atEnd","bool","never"],];
 _namedRecords["ListedObject"] = [["digest","string","never"],["size","i64","never"],];
@@ -7703,6 +8740,9 @@ _namedRecords["ManifestHolders"] = [["manifest","Manifest","never"],["holds","li
 _namedRecords["ObjectHolders"] = [["object","Object","never"],["store","string","never"],["holds","list<Hold>","never"],];
 _namedRecords["InventoryPage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],["graceMs","i64","never"],["auditRetentionMs","i64","never"],];
 _namedRecords["RemoveResult"] = [["outcome","string","never"],["holders","list<Holder>","never"],];
+_namedRecords["ApplicationUsage"] = [["holder","Holder","never"],["bytes","i64","never"],["count","i64","never"],];
+_namedRecords["StoreUsage"] = [["free","i64","never"],["floor","i64","never"],["applications","list<ApplicationUsage>","never"],["unattributed","i64","never"],["budget","i64","absent"],];
+_namedRecords["StoreUsageResult"] = [["outcome","string","never"],["usage","StoreUsage","absent"],];
 _namedRecords["SourceDescription"] = [["outcome","string","never"],["name","string","never"],["stores","list<Store>","never"],["schemes","list<string>","never"],["capabilities","list<string>","never"],];
 _namedRecords["SourceChange"] = [["sequence","i64","never"],["kind","string","never"],["target","string","never"],["hold","Hold","absent"],["store","Store","absent"],];
 _namedRecords["SourcePage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["changes","list<SourceChange>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],];
@@ -7736,7 +8776,7 @@ function _namedCheck(kind, value, depth = 0, limit = DEPTH_LIMIT) {
     if (valid) for (const [name,type,omit] of fields) {
       if (!Object.hasOwn(value,name)) throw new Refusal("missing_field",0);
       const item = value[name];
-      if (omit === "absent" && item === null) continue;
+      if (omit === "absent" && (["i32","i64","bool"].includes(type) ? item === undefined : item === null)) continue;
       _namedCheck(type,item,depth+1,limit);
     }
   }
@@ -7763,6 +8803,10 @@ export function checkCloseResult(v, depth = 0, limit = DEPTH_LIMIT) {
   _namedCheck("CloseResult", v, depth, Math.min(limit, DEPTH_LIMIT));
 }
 
+export function checkMissingResult(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("MissingResult", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
 export function checkUpload(v, depth = 0, limit = DEPTH_LIMIT) {
   _namedCheck("Upload", v, depth, Math.min(limit, DEPTH_LIMIT));
 }
@@ -7785,6 +8829,14 @@ export function checkCommitResult(v, depth = 0, limit = DEPTH_LIMIT) {
 
 export function checkAbortResult(v, depth = 0, limit = DEPTH_LIMIT) {
   _namedCheck("AbortResult", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkWriterUsage(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("WriterUsage", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkWriterUsageResult(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("WriterUsageResult", v, depth, Math.min(limit, DEPTH_LIMIT));
 }
 
 export function checkChange(v, depth = 0, limit = DEPTH_LIMIT) {
@@ -7877,6 +8929,18 @@ export function checkInventoryPage(v, depth = 0, limit = DEPTH_LIMIT) {
 
 export function checkRemoveResult(v, depth = 0, limit = DEPTH_LIMIT) {
   _namedCheck("RemoveResult", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkApplicationUsage(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("ApplicationUsage", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkStoreUsage(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("StoreUsage", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkStoreUsageResult(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("StoreUsageResult", v, depth, Math.min(limit, DEPTH_LIMIT));
 }
 
 export function checkSourceDescription(v, depth = 0, limit = DEPTH_LIMIT) {
@@ -8069,6 +9133,43 @@ export function encodeCloseResult(v) {
 
 export function decodeCloseResult(data) {
   const [v, n] = decodeCloseResultAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeMissingResultAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readMissingResult(r);
+  return [v, r.pos];
+}
+
+export function encodeMissingResultAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkMissingResult(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeMissingResult(out, v, depth);
+  const bytes = out.bytes();
+  decodeMissingResultAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeMissingResult(v) {
+  const bytes = encodeMissingResultAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeMissingResult(data) {
+  const [v, n] = decodeMissingResultAt(data, 0, DEPTH_LIMIT);
   const r = new Reader(data);
   r.pos = n;
   r.ws();
@@ -8291,6 +9392,80 @@ export function encodeAbortResult(v) {
 
 export function decodeAbortResult(data) {
   const [v, n] = decodeAbortResultAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeWriterUsageAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readWriterUsage(r);
+  return [v, r.pos];
+}
+
+export function encodeWriterUsageAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkWriterUsage(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeWriterUsage(out, v, depth);
+  const bytes = out.bytes();
+  decodeWriterUsageAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeWriterUsage(v) {
+  const bytes = encodeWriterUsageAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeWriterUsage(data) {
+  const [v, n] = decodeWriterUsageAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeWriterUsageResultAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readWriterUsageResult(r);
+  return [v, r.pos];
+}
+
+export function encodeWriterUsageResultAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkWriterUsageResult(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeWriterUsageResult(out, v, depth);
+  const bytes = out.bytes();
+  decodeWriterUsageResultAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeWriterUsageResult(v) {
+  const bytes = encodeWriterUsageResultAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeWriterUsageResult(data) {
+  const [v, n] = decodeWriterUsageResultAt(data, 0, DEPTH_LIMIT);
   const r = new Reader(data);
   r.pos = n;
   r.ws();
@@ -9142,6 +10317,117 @@ export function encodeRemoveResult(v) {
 
 export function decodeRemoveResult(data) {
   const [v, n] = decodeRemoveResultAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeApplicationUsageAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readApplicationUsage(r);
+  return [v, r.pos];
+}
+
+export function encodeApplicationUsageAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkApplicationUsage(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeApplicationUsage(out, v, depth);
+  const bytes = out.bytes();
+  decodeApplicationUsageAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeApplicationUsage(v) {
+  const bytes = encodeApplicationUsageAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeApplicationUsage(data) {
+  const [v, n] = decodeApplicationUsageAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeStoreUsageAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readStoreUsage(r);
+  return [v, r.pos];
+}
+
+export function encodeStoreUsageAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkStoreUsage(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeStoreUsage(out, v, depth);
+  const bytes = out.bytes();
+  decodeStoreUsageAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeStoreUsage(v) {
+  const bytes = encodeStoreUsageAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeStoreUsage(data) {
+  const [v, n] = decodeStoreUsageAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeStoreUsageResultAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readStoreUsageResult(r);
+  return [v, r.pos];
+}
+
+export function encodeStoreUsageResultAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkStoreUsageResult(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeStoreUsageResult(out, v, depth);
+  const bytes = out.bytes();
+  decodeStoreUsageResultAt(bytes, depth, DEPTH_LIMIT);
+  return bytes;
+}
+
+export function encodeStoreUsageResult(v) {
+  const bytes = encodeStoreUsageResultAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeStoreUsageResult(data) {
+  const [v, n] = decodeStoreUsageResultAt(data, 0, DEPTH_LIMIT);
   const r = new Reader(data);
   r.pos = n;
   r.ws();

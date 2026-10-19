@@ -43,6 +43,10 @@ service Local {
 service Writable {
  void Commit(1:Ref reference)(idempotent="true",doc="Commit already-written bytes under their digest, making a reservation findable. Preserve provider validation and errors.")
 }(wire_name="abstraction.storage/writable@1",doc="Optional direct writable-provider extension.")
+service Reserving {
+ Ref Reserve(1:string digest, 2:i64 size)(doc="Create a new empty reservation for this writer alone. The provider chooses its name, creates it exclusively and never truncates it. A committed digest returns the stored reference, as Place does.")
+ void Discard(1:Ref reference)(idempotent="true",doc="Remove exactly the reservation this reference names and nothing else. A reservation already gone is no failure.")
+}(wire_name="abstraction.storage/reserving@1",doc="Optional direct provider extension: one reservation per writer. Writable.Commit on a reserved reference publishes that reservation alone.")
 const list<string> failure_names = ["read_only", "not_found"]
 
 

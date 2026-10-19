@@ -22,3 +22,15 @@ func accountHome() (string, error) {
 func programFiles() (string, error) {
 	return "", errors.New("only Windows has a ProgramFiles folder")
 }
+
+func programFilesX86() (string, error) {
+	return "", errors.New("only Windows has a ProgramFiles (x86) folder")
+}
+
+func programData() (string, error) {
+	return "", errors.New("only Windows has a ProgramData folder")
+}
+
+func recordedPathEntries() ([]string, error) {
+	return nil, errors.New("only Windows records a program search path")
+}

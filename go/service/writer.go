@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	cas "github.com/openabstractions/abstraction-cas/go"
 	casapi "github.com/openabstractions/abstraction-cas/go/api"
 	identity "github.com/openabstractions/abstraction-identity"
 	storage "github.com/openabstractions/abstraction-storage/go"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -39,11 +41,51 @@ const RequestRetention = 10 * time.Minute
 
 // WritableStore is the provider shape the writer adapts. Place chooses the
 // staging location without effects, Local projects it for this service, and
-// Commit makes the complete staged bytes findable in one provider step.
+// Commit makes the complete staged bytes findable in one provider step. A
+// provider that also offers storage.Reserving gives each upload a
+// reservation of its own (STO-W17).
 type WritableStore interface {
 	storage.Store
 	storage.Local
 	storage.Writable
+}
+
+// reservingStore is the writer's provider with Reserve and Discard.
+type reservingStore interface {
+	WritableStore
+	storage.Reserving
+}
+
+// sharedReservations adapts a provider that offers only Place: every upload
+// of a digest stages at Place's one location, which Reserve empties and
+// Discard removes, as the writer did before STO-W17.
+type sharedReservations struct{ WritableStore }
+
+func (s sharedReservations) Reserve(digest string, size int64) (storage.Ref, error) {
+	ref, err := s.Place(digest, size)
+	if err != nil {
+		return ref, err
+	}
+	path := s.Path(ref)
+	if found, ok := s.Find(digest); ok && s.Path(found) == path || path == "" || !filepath.IsAbs(path) {
+		return ref, nil
+	}
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return ref, nil
+	}
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return storage.Ref{}, err
+	}
+	return ref, f.Close()
+}
+
+func (s sharedReservations) Discard(ref storage.Ref) error {
+	path := s.Path(ref)
+	if found, ok := s.Find(ref.Digest); ok && s.Path(found) == path || !filepath.IsAbs(path) {
+		return nil
+	}
+	return removeStaged(path)
 }
 
 type upload struct {
@@ -55,8 +97,11 @@ type upload struct {
 	handle, key    string
 	digest, scope  string
 	size, received int64
-	ready, done    bool
-	expires        time.Time
+	// written mirrors received for the write guard, which reads it under
+	// the writer mutex alone (STO-W14).
+	written     atomic.Int64
+	ready, done bool
+	expires     time.Time
 	// head keeps the first HeadBytes accepted bytes for the WritePublish
 	// decision (STO-W11).
 	head []byte
@@ -68,16 +113,29 @@ type upload struct {
 
 // discard releases the staged bytes and returns what failed. The caller has
 // already removed the upload from every index.
-func (u *upload) discard() error {
+func (u *upload) discard(store storage.Reserving) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.done = true
 	if u.file == nil {
 		return nil
 	}
-	err := errors.Join(closeStaged(u.path, u.file.Close()), removeStaged(u.path))
+	err := errors.Join(closeStaged(u.path, u.file.Close()), unstage(store, u.existing, u.path, u.ref))
 	u.file = nil
 	return err
+}
+
+// unstage removes an upload's staged bytes: its possession file, or its own
+// reservation through the provider's Discard (STO-W17). Another writer's
+// reservation of the same digest stays.
+func unstage(store storage.Reserving, existing bool, path string, ref storage.Ref) error {
+	if existing {
+		return removeStaged(path)
+	}
+	if err := store.Discard(ref); err != nil {
+		return fmt.Errorf("storage writer: discard the reservation of %s: %w", ref.Digest, err)
+	}
+	return nil
 }
 
 // closeStaged names a failed close of a staging file.
@@ -125,7 +183,7 @@ var archiveStagedKey = nativeArchiveStagedKey
 
 type writers struct {
 	mu          sync.Mutex
-	store       WritableStore
+	store       reservingStore
 	policy      Policy
 	limit       int64
 	uploads     map[string]*upload
@@ -137,6 +195,7 @@ type writers struct {
 	closed      bool
 	fenced      bool
 	now         func() time.Time
+	expiry      *expiry
 	// onCommitted is called after a successful publish, outside the writer
 	// mutex. It is set before Serve and never changed afterwards.
 	onCommitted func(digest string, size int64)
@@ -144,6 +203,11 @@ type writers struct {
 	// saves whose outcome the reply has already fixed. It is set before Serve;
 	// nil drops them.
 	report func(error)
+	// guard is the write guard and its ledger (STO-W14, STO-W15), set before
+	// Serve; holds lists each program's actively held digests, set when the
+	// declared-hold table is enabled.
+	guard *guard
+	holds func() map[ledgerWriter][]string
 	// unreported holds staging cleanup failures from load until report is set.
 	unreported error
 }
@@ -157,7 +221,11 @@ func (w *writers) failed(err error) {
 
 // newWriters restores durable identities before any call is served.
 func newWriters(store WritableStore, policy Policy, limit int64, records casapi.Store, recordPath string, now func() time.Time) (*writers, error) {
-	w := &writers{store: store, policy: policy, limit: limit, uploads: map[string]*upload{}, digests: map[string]*upload{}, records: map[string]*requestRecord{}, recordStore: records, recordPath: recordPath, now: now}
+	reserving, ok := store.(reservingStore)
+	if composed, isComposed := store.(interface{ Reserves() bool }); !ok || isComposed && !composed.Reserves() {
+		reserving = sharedReservations{store}
+	}
+	w := &writers{store: reserving, policy: policy, limit: limit, uploads: map[string]*upload{}, digests: map[string]*upload{}, records: map[string]*requestRecord{}, recordStore: records, recordPath: recordPath, now: now}
 	if err := w.load(); err != nil {
 		return nil, err
 	}
@@ -193,22 +261,31 @@ func (w *writers) unlink(u *upload, forget bool) bool {
 	return false
 }
 
-func (w *writers) sweep() {
+func (w *writers) sweep() soonest {
 	w.mu.Lock()
 	now := w.now()
 	var expired []*upload
+	var next soonest
 	for _, u := range w.uploads {
-		if u.ready && !now.Before(u.expires) {
+		switch {
+		case u.ready && !now.Before(u.expires):
 			w.unlink(u, false)
 			expired = append(expired, u)
+		case u.ready:
+			next.add(u.expires.Sub(now))
 		}
 	}
 	changed := false
 	for key, rec := range w.records {
 		_, request, _ := strings.Cut(key, "\x00")
-		if !rec.heldArchiveReceipt(request) && (rec.stored != nil || rec.handle == "") && !now.Before(rec.expires) {
+		if rec.heldArchiveReceipt(request) || (rec.stored == nil && rec.handle != "") {
+			continue
+		}
+		if !now.Before(rec.expires) {
 			delete(w.records, key)
 			changed = true
+		} else {
+			next.add(rec.expires.Sub(now))
 		}
 	}
 	var saveErr error
@@ -218,8 +295,9 @@ func (w *writers) sweep() {
 	w.mu.Unlock()
 	w.failed(saveErr)
 	for _, u := range expired {
-		w.failed(u.discard())
+		w.failed(u.discard(w.store))
 	}
+	return next
 }
 
 // close discards staged uploads. Persisted identities remain for restart.
@@ -230,7 +308,7 @@ func (w *writers) close() {
 	w.uploads, w.digests, w.records = map[string]*upload{}, map[string]*upload{}, map[string]*requestRecord{}
 	w.mu.Unlock()
 	for _, u := range old {
-		w.failed(u.discard())
+		w.failed(u.discard(w.store))
 	}
 }
 
@@ -320,6 +398,7 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 		return result(api.BeginOutcomeTooLarge)
 	}
 	w.sweep()
+	budget := c.budgetBefore(digest, size)
 	key := c.scope + "\x00" + request
 	w.mu.Lock()
 	if w.closed || !w.currentLocked() {
@@ -369,6 +448,7 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 			}
 			u.expires = w.now().Add(IdleLifetime)
 			w.mu.Unlock()
+			w.expiry.note(IdleLifetime)
 			u.mu.Lock()
 			defer u.mu.Unlock()
 			if u.done {
@@ -401,6 +481,13 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 		}
 	}
 	if len(w.uploads) >= MaxUploads || perScope >= MaxUploadsPerScope || rec == nil && len(w.records) >= MaxRequestRecords {
+		w.mu.Unlock()
+		return result(api.BeginOutcomeExhausted)
+	}
+	// The write guard refuses new bytes below the disk's floor and beyond
+	// the person's per-app budget (STO-W14, STO-W15).
+	// An archive restore keeps the floor and is no app's bytes.
+	if admission == nil && !c.admitBudgetLocked(budget, size) || !c.admitSpaceLocked(digest, size) {
 		w.mu.Unlock()
 		return result(api.BeginOutcomeExhausted)
 	}
@@ -451,6 +538,7 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 			saveErr = savedIdentities(w.saveLocked())
 		}
 		w.mu.Unlock()
+		w.expiry.note(RequestRetention)
 		w.failed(saveErr)
 		return api.BeginResult{Outcome: api.BeginOutcomePresent, Stored: &stored, Limit: w.limit}, nil
 	}
@@ -465,7 +553,7 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 		w.mu.Unlock()
 		w.failed(saveErr)
 		if file != nil {
-			w.failed(errors.Join(closeStaged(path, file.Close()), removeStaged(path)))
+			w.failed(errors.Join(closeStaged(path, file.Close()), unstage(w.store, u.existing, path, ref)))
 		}
 		if outcome == "unavailable" {
 			return unavailable, nil
@@ -476,28 +564,27 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 	u.file, u.path, u.ref, u.sum, u.ready = file, path, ref, sha256.New(), true
 	u.expires = w.now().Add(IdleLifetime)
 	u.mu.Unlock()
+	w.expiry.note(IdleLifetime)
 	w.mu.Unlock()
 	return api.BeginResult{Outcome: api.BeginOutcomeStarted, Upload: &api.Upload{Handle: u.handle, Digest: digest, Size: size}, Limit: w.limit}, nil
 }
 
-// prepare runs trusted provider callbacks outside the writer mutex. It creates
-// only a staging file at the provider's reservation, which Find never reports.
-// An upload that must prove its bytes stages an object already stored in a
-// possession file beside the writer's records instead (STO-W6).
+// syncFound flushes the folder of an object the store already holds before
+// the writer reports it. A commit whose folder flush failed leaves its object
+// findable, and its name reaches the disk here. Tests replace it.
+var syncFound = cas.SyncDir
+
+// prepare runs trusted provider callbacks outside the writer mutex. It stages
+// in a reservation of this upload's own, which Find never reports and no
+// other writer of the digest can truncate or remove (STO-W17). An upload that
+// must prove its bytes stages an object already stored in a possession file
+// beside the writer's records instead (STO-W6).
 func (c writeReceiver) prepare(u *upload) (string, *os.File, string, storage.Ref) {
 	store := c.writers.store
 	if found, ok := store.Find(u.digest); ok {
-		if !u.requireBytes {
-			return "present", nil, "", found
-		}
-		f, e := os.CreateTemp(filepath.Dir(c.writers.recordPath), possessionPattern)
-		if e != nil {
-			return "unavailable", nil, "", storage.Ref{}
-		}
-		u.existing = true
-		return "", f, f.Name(), found
+		return c.prepareFound(u, found)
 	}
-	ref, e := store.Place(u.digest, u.size)
+	ref, e := store.Reserve(u.digest, u.size)
 	if errors.Is(e, storage.ErrReadOnly) {
 		return "unsupported", nil, "", storage.Ref{}
 	}
@@ -505,25 +592,50 @@ func (c writeReceiver) prepare(u *upload) (string, *os.File, string, storage.Ref
 		return "unavailable", nil, "", storage.Ref{}
 	}
 	path := store.Path(ref)
+	if found, ok := store.Find(u.digest); ok && store.Path(found) == path {
+		// The digest was committed while this upload reserved it.
+		return c.prepareFound(u, found)
+	}
+	failed := func(outcome string) (string, *os.File, string, storage.Ref) {
+		c.writers.failed(unstage(store, false, path, ref))
+		return outcome, nil, "", storage.Ref{}
+	}
 	if path == "" || !filepath.IsAbs(path) {
-		return "unsupported", nil, "", storage.Ref{}
+		return failed("unsupported")
 	}
-	if before, e := os.Lstat(path); e == nil && !before.Mode().IsRegular() {
-		return "unsupported", nil, "", storage.Ref{}
-	} else if e != nil && !errors.Is(e, os.ErrNotExist) {
-		return "unavailable", nil, "", storage.Ref{}
+	if before, e := os.Lstat(path); e != nil || !before.Mode().IsRegular() {
+		return failed("unavailable")
 	}
-	f, e := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
+	// The reservation is new and empty; it opens without truncation.
+	f, e := os.OpenFile(path, os.O_RDWR, 0)
 	if e != nil {
-		return "unavailable", nil, "", storage.Ref{}
+		return failed("unavailable")
 	}
 	info, e := f.Stat()
 	after, le := os.Lstat(path)
-	if e != nil || le != nil || !info.Mode().IsRegular() || !os.SameFile(info, after) {
+	if e != nil || le != nil || !info.Mode().IsRegular() || !os.SameFile(info, after) || info.Size() != 0 {
 		c.writers.failed(closeStaged(path, f.Close()))
-		return "unavailable", nil, "", storage.Ref{}
+		return failed("unavailable")
 	}
 	return "", f, path, ref
+}
+
+// prepareFound answers an object the store already holds: present, or a
+// possession file when the upload must prove its bytes (STO-W6).
+func (c writeReceiver) prepareFound(u *upload, found storage.Ref) (string, *os.File, string, storage.Ref) {
+	store := c.writers.store
+	if !u.requireBytes {
+		if syncFound(filepath.Dir(store.Path(found))) != nil {
+			return "unavailable", nil, "", storage.Ref{}
+		}
+		return "present", nil, "", found
+	}
+	f, e := os.CreateTemp(filepath.Dir(c.writers.recordPath), possessionPattern)
+	if e != nil {
+		return "unavailable", nil, "", storage.Ref{}
+	}
+	u.existing = true
+	return "", f, f.Name(), found
 }
 
 func (c writeReceiver) find(handle string) (*upload, string) {
@@ -566,6 +678,7 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 	}
 	u.expires = w.now().Add(IdleLifetime)
 	w.mu.Unlock()
+	w.expiry.note(IdleLifetime)
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.done || u.file == nil {
@@ -589,7 +702,7 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 	if e != nil || n != len(data) {
 		// A failed write leaves staged length uncertain. Discard the bytes; the
 		// identity stays unfinished and a later Begin starts again.
-		cleanup := errors.Join(closeStaged(u.path, u.file.Close()), removeStaged(u.path))
+		cleanup := errors.Join(closeStaged(u.path, u.file.Close()), unstage(w.store, u.existing, u.path, u.ref))
 		u.file = nil
 		u.done = true
 		w.mu.Lock()
@@ -602,6 +715,7 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 		u.head = append(u.head, data[:min(missing, len(data))]...)
 	}
 	u.received += int64(n)
+	u.written.Store(u.received)
 	return result(api.AppendOutcomeAccepted, u.received)
 }
 
@@ -638,7 +752,7 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 			closeErr = closeStaged(u.path, u.file.Close())
 			u.file = nil
 		}
-		cleanup := errors.Join(closeErr, removeStaged(u.path))
+		cleanup := errors.Join(closeErr, unstage(w.store, u.existing, u.path, u.ref))
 		u.done = true
 		w.mu.Lock()
 		var saveErr error
@@ -704,7 +818,7 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 		// and the possession file goes (STO-W6).
 		w.failed(removeStaged(u.path))
 		found, ok := w.store.Find(u.digest)
-		published = ok && found.Digest == u.digest
+		published = ok && found.Digest == u.digest && syncFound(filepath.Dir(w.store.Path(found))) == nil
 	} else {
 		published = w.store.Commit(u.ref) == nil
 		if published {
@@ -724,6 +838,11 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 		w.mu.Unlock()
 		w.failed(saveErr)
 		return drop("unavailable", false)
+	}
+	// The program's bytes count the object before the upload leaves the
+	// live set, so its budget never misses both (STO-W15).
+	if binding := nativeBindingOf(c.ctx); w.guard != nil && binding != nil {
+		w.failed(w.guard.record(w.store, u.digest, binding.owner))
 	}
 	u.done = true
 	w.mu.Lock()
@@ -755,6 +874,6 @@ func (c writeReceiver) Abort(handle string) (api.AbortResult, error) {
 		saveErr = savedIdentities(w.saveLocked())
 	}
 	w.mu.Unlock()
-	w.failed(errors.Join(saveErr, u.discard()))
+	w.failed(errors.Join(saveErr, u.discard(w.store)))
 	return api.AbortResult{Outcome: api.AbortOutcomeAborted}, nil
 }

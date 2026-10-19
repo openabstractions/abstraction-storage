@@ -5,13 +5,17 @@
 
 Content is named by a SHA-256 digest. A writer commits bytes only when they
 match it; a provider may name an existing object by digest (`evidence=named`).
-Read or write shared content by its identity while the storage service keeps backend paths and file permissions private. A client opens content by its
-canonical identifier, transfers bounded chunks and closes its own handle. The
-same application API can sit over a local store or another authorized provider.
+The storage service keeps backend paths and file permissions private. A client
+opens content by its canonical identifier, transfers bounded chunks and closes
+its own handle. The same application API can sit over a local store or another
+authorized provider.
 
 **What's new here:** One copy per digest: a writer whose bytes the store
 already holds is answered `present` or `committed`, and the store keeps no
 second copy. Readers open content by its digest and see no path.
+
+[Reading content](#reading-content) and [Writing content](#writing-content)
+have worked examples. [Model bytes](#model-bytes) says where models live.
 
 Choose the service that matches the application:
 
@@ -29,28 +33,8 @@ serve that store, and binds page continuations to the same store and caller.
 Each service is resolved independently through the facade. Rights are checked
 at the service that owns the content. A digest is an identifier; callers that
 require byte integrity verify the assembled digest or require hashed evidence.
-Examples are in [Reading content](#reading-content) and
-[Writing content](#writing-content).
 
 ## Application clients
-
-### Current C++ build correction — 2026-10-27
-
-StorageCppDefault1733 starts from `f0cd7adc2214c01b6d0358de9e03daad909e03b8`.
-The published ledger names storage commit
-`30233680f9e48a971604588edc8e4909e37d5a3c`; its retained publication snapshot,
-the later retained `87d47e7394abaf602816903127a978f006c6f826` snapshot and
-that correction's baseline defaulted to the direct provider build. The correction
-made the existing service client the default CMake/package route and retained
-explicit legacy options, targets and APIs at that time. The private aggregate
-and its installed consumer followed the same selection. Owned MSVC receiving covered default and explicit
-legacy builds, standalone and aggregate package imports, the existing isolated
-native service fixture and unavailable-service refusal without local files.
-The missing-IPC configuration diagnostic is received separately. Initial fixture
-path-length and wrapped-diagnostic assertions are retained as corrected fixture
-negatives. This is Windows source/build receiving; other platforms and installed
-runtime qualification retain their separate scope. No storage algorithm,
-protocol or authority behavior changes.
 
 Select `abstraction.storage/content-reader@1` through the facade and use its typed storage
 client. Go, C++, Python and Rust clients validate results over the shared IPC boundary;
@@ -65,39 +49,26 @@ installed (or the sibling identity source available). No dependency is fetched.
 An installed consumer uses:
 
 ```cmake
-find_package(abstraction_storage_content 0.8 CONFIG REQUIRED)
+find_package(abstraction_storage_content 0.9 CONFIG REQUIRED)
 target_link_libraries(my_application PRIVATE abstraction::storage_client)
 ```
 
 `abstraction::storage_content` exports the generated protocol; the client adds
-the existing shared native transport. The default build omits direct local
-providers. An unavailable runtime or refused service returns the transport or
-typed service failure. Applications retain their own error handling.
-
-C++ package 0.2.0 retires the direct `ContentStore` provider, its
-`abstraction_storage` package, `abstraction::storage` target and
-`<abstraction/storage/storage.h>` header. This is an intentional source-breaking
-minor boundary from 0.1.0. Applications use the existing content-service client;
-the Go service owns content state and write policy. `ABSTRACTION_STORAGE_BUILD_LEGACY=ON`
-now refuses configuration with this migration direction; explicit OFF input
-remains harmless. Immutable older sources and releases retain their original API.
-The generated service profiles and transport ABI are unchanged.
+the shared native transport. The C++ package has no direct local provider; the
+Go service owns content state and write policy, and
+`ABSTRACTION_STORAGE_BUILD_LEGACY=ON` refuses configuration.
 
 The receiving service authorizes content access. Revocation, unavailable authority,
 expired resources and changed content have explicit refusal/gap outcomes. A content
 name alone does not grant access or prove the returned bytes: verify the assembled
-digest where that guarantee is required. Copy helpers bound memory and retain one
-waiting scope; cancellation leaves service-owned content intact.
+digest where that guarantee is required.
 
-A file a download job delivers is not thereby readable here by its digest.
-[`abstraction-download`](https://github.com/openabstractions/abstraction-download)
-writes to the sink its request names, never into the content root, and nothing
-copies one into the other on completion. A job-service download has no
-destination path for an application to read directly; an application pages
-the bytes out of the job's `ReadResult` and hands them to `content-writer@1`
-itself, to make them readable through `content-reader@1`. [The worked
+A download job writes to the sink its request names, outside the content root.
+To make a downloaded file readable through `content-reader@1`, an application
+pages the bytes out of the job's `ReadResult` and hands them to
+`content-writer@1`; [the worked
 bridge](https://github.com/openabstractions/abstraction-download#into-the-content-store)
-is on the download layer's own page.
+is on the download layer's page.
 
 ### Reading content
 
@@ -162,10 +133,9 @@ upload or read its committed result. Other service outcomes, such as
 **Limits.** Sixteen uploads run service-wide at once, four per subject; each
 `Append` carries at most 64 KiB (65536 bytes); the Go, Python and Rust writers
 hold each call to a 5-second wait budget by default, and a caller's deadline
-bounds the whole upload. A multi-gigabyte file crosses
-the 64 KiB bound tens of thousands of times — a 40 GB upload is roughly
-655,000 `Append` calls, each its own bounded round trip. It holds one of the
-sixteen (four per subject) upload slots for as long as those calls take.
+bounds the whole upload. The runtime's own writer accepts objects of at most 16 MiB; a larger
+declared size returns `too_large` before any byte is staged
+([Model bytes](#model-bytes)).
 
 ```go
 writer, err := facade.Discover().ResolveStorageWriter(ctx, facade.Requirements{})
@@ -176,7 +146,16 @@ request, err := client.NewRequestID() // retain before writing
 if err != nil {
 	return err
 }
-stored, err := writer.WriteFile(ctx, request, path) // or WriteBytes(ctx, request, data)
+file, err := os.Open(path)
+if err != nil {
+	return err
+}
+defer file.Close()
+size, sum, err := digest.File(ctx, path, nil) // hash once; the file must not change
+if err != nil {
+	return err
+}
+stored, err := writer.Write(ctx, request, sum, file, size)
 var outcome *client.OutcomeError
 if errors.As(err, &outcome) {
 	return fmt.Errorf("storage refused %s: %s", outcome.Operation, outcome.Outcome)
@@ -184,9 +163,8 @@ if errors.As(err, &outcome) {
 fmt.Println(stored.Digest, stored.Size, stored.Evidence)
 ```
 
-`WriteFile` hashes the file once and then streams it in bounded appends;
-`WriteBytes` stores bytes already in memory. `Write` takes a digest the caller
-computed and any `io.ReaderAt`.
+`Write` takes a digest the caller computed and any `io.ReaderAt`, and streams
+it in bounded appends. The service refuses bytes that do not match the digest.
 
 The Go package `github.com/openabstractions/abstraction-storage/go/digest`
 is the one Go owner of the digest form (STO-D1): `digest.Valid` checks
@@ -198,20 +176,23 @@ store's spelling, and `digest.Hex` and `digest.File` produce the form.
 
 Python and Rust resolve the same contract with a validating wrapper of their own.
 Python `Machine().resolve_storage_writer(scope=Scope.LOCAL)` returns a `Writer` whose
-`write_file`, `write_bytes` and `write` methods raise `OutcomeError` for other
+`write` takes a digest the caller computed and raises `OutcomeError` for other
 outcomes. Rust `StorageMachine::resolve_storage_writer(vec![], Scope::Local)`
 returns a `Writer` whose `write` takes a digest the caller computed and returns
 `Error::Outcome`. Both resume by request identity and never abort.
 
 ```python
+import hashlib
+
 from abstraction.facade import Scope
 from abstraction.facade.client import Machine
-from abstraction.storage.content.client import OutcomeError, new_request_id
+from abstraction.storage.content import new_idempotency_key
+from abstraction.storage.content.client import OutcomeError
 
 writer = Machine().resolve_storage_writer(scope=Scope.LOCAL)
-request = new_request_id()  # retain before writing
+request = new_idempotency_key()  # retain before writing
 try:
-    stored = writer.write_file(request, path)  # or write_bytes(request, data)
+    stored = writer.write(request, "sha256:" + hashlib.sha256(data).hexdigest(), data)
     print(stored.digest, stored.size, stored.evidence)
 except OutcomeError as error:
     print("storage refused:", error.outcome)
@@ -219,37 +200,63 @@ except OutcomeError as error:
 
 ```rust
 use abstraction_facade_native::{Machine, Scope};
-use abstraction_facade_storage::{new_request_id, Error, StorageMachine};
+use abstraction_facade_storage::{wire::{self, ContentWriter as _}, StorageMachine};
 
 fn store(endpoint: &str, digest: &str, data: &[u8]) -> Result<(), String> {
     let writer = Machine::new(endpoint)
         .resolve_storage_writer(vec![], Scope::Local)
         .map_err(|e| format!("{e:?}"))?;
-    let request = new_request_id().map_err(|e| e.to_string())?; // retain before writing
-    match writer.write(&request, digest, data) {
-        Ok(stored) => println!("{} {} {}", stored.digest, stored.size, stored.evidence),
-        Err(Error::Outcome(outcome)) => return Err(format!("storage refused: {outcome}")),
-        Err(other) => return Err(format!("{other:?}")),
-    }
+    let request = wire::new_idempotency_key().map_err(|e| e.to_string())?; // retain before writing
+    let begun = writer.begin(request, digest.into(), data.len() as i64).map_err(|e| format!("{e:?}"))?;
+    let stored = match (begun.outcome.as_str(), begun.upload) {
+        ("committed" | "present", _) => begun.stored,
+        ("started", Some(upload)) => {
+            let mut offset = upload.received;
+            while (offset as usize) < data.len() {
+                let end = (offset as usize + wire::MAX_APPEND_BYTES as usize).min(data.len());
+                let appended = writer
+                    .append(upload.handle.clone(), offset, data[offset as usize..end].to_vec())
+                    .map_err(|e| format!("{e:?}"))?;
+                if !matches!(appended.outcome.as_str(), "accepted" | "out_of_order") {
+                    return Err(format!("storage refused: {}", appended.outcome));
+                }
+                offset = appended.received;
+            }
+            writer.commit(upload.handle).map_err(|e| format!("{e:?}"))?.stored
+        }
+        (outcome, _) => return Err(format!("storage refused: {outcome}")),
+    };
+    let stored = stored.ok_or("upload did not commit")?;
+    println!("{} {} {}", stored.digest, stored.size, stored.evidence);
     Ok(())
 }
 ```
 
-JavaScript binds the generated clients from `@openabstractions/storage-content`
-and uses the Node.js helpers in its `transfer` entry: `writeBytes` and
-`writeFile` hash and upload, `readVerified` returns verified bytes, and
-refusals throw `OutcomeError`.
+JavaScript binds the generated clients from `@openabstractions/storage-content`.
+The caller hashes its bytes and stages them with `begin`, `append` and `commit`
+under a key from the generated `newIdempotencyKey`. The Node.js `transfer`
+entry's `readVerified` returns verified bytes, and its refusals throw
+`OutcomeError`.
 
 ```js
 import {Machine} from '@openabstractions/facade';
 import {NativeConnector} from '@openabstractions/ipc';
-import {ContentReaderClient, ContentWriterClient} from '@openabstractions/storage-content';
-import {newRequestId, readVerified, writeBytes} from '@openabstractions/storage-content/transfer';
+import {createHash} from 'node:crypto';
+import {ContentReaderClient, ContentWriterClient, newIdempotencyKey} from '@openabstractions/storage-content';
+import {readVerified} from '@openabstractions/storage-content/transfer';
 
 const connector = new NativeConnector();
 const machine = new Machine(connector.runtimeEndpoint(), {connector});
 const writer = (await machine.resolveService('abstraction.storage/content-writer@1')).client(ContentWriterClient);
-const stored = await writeBytes(writer, newRequestId(), data); // or writeFile(writer, request, path)
+const digest = 'sha256:' + createHash('sha256').update(data).digest('hex');
+const begun = await writer.begin(newIdempotencyKey(), digest, BigInt(data.length)); // retain the key to resume
+let stored = begun.stored;
+if (begun.outcome === 'started') {
+  for (let at = Number(begun.upload.received); at < data.length;) {
+    at = Number((await writer.append(begun.upload.handle, BigInt(at), data.subarray(at, at + 65536))).received);
+  }
+  stored = (await writer.commit(begun.upload.handle)).stored;
+}
 const reader = (await machine.resolveService('abstraction.storage/content-reader@1')).client(ContentReaderClient);
 const bytes = await readVerified(reader, stored.digest);
 ```
@@ -298,10 +305,41 @@ the digest and observation with `abstraction.storage/content.observe` on
 `abstraction.storage/changes`. A read permit grants neither.
 
 Read [CONTRACT.md](CONTRACT.md) and [content.thrift](content.thrift) for exact
-outcomes, bounds and authority semantics. Service support and language clients
-are separate from published package availability and native platform qualification.
-Current macOS source supplies [Program](https://openabstractions.github.io/reference.html#concept-identity.listener-program-need) proof over XPC; its Unix-socket path
-remains below that policy. No macOS transcript records it yet.
+outcomes, bounds and authority semantics.
+
+## Model bytes
+
+The runtime's `content-writer@1` holds application content, such as chat
+images and transcription audio, at most 16 MiB per object
+(`runtimeContentLimit` in `serve/runtime_content.go`). Output the runtime
+generates for an application, such as speech and pictures, is at most 64 MiB
+per object. Model files are larger and live elsewhere.
+
+Model bytes live in stores the inventory lists:
+
+- **OA's model store**, store `oa-models`: OA's own model files and the
+  packages its loader fills from.
+- **Other programs' stores** (Ollama, LM Studio, the Hugging Face cache),
+  which `inventoryd` from
+  [abstraction-storage-over-local-stores](https://github.com/openabstractions/abstraction-storage-over-local-stores)
+  reports by digest without copying them.
+- **The download archive**, the folder the person names in the Panel, often a
+  NAS share. A download job checks it before any source (abstraction-download
+  DL-R44).
+
+Two services give a model's bytes to an engine without copying them into an
+application:
+
+- **`abstraction.storage/lend@1`** places a model from a store into a
+  registered model server's own folder as a link or a copy, and keeps a ledger
+  to take it back. `openabstractions models lend <store>/<id> --to ENGINE`
+  uses it; [Lending profile](CONTRACT.md#lending-profile) has the rules.
+- **`abstraction.storage/loan@1`** lends a model, named by its manifest id,
+  as read-only memory to an engine an engine provider is about to launch.
+  Model residency (`residencyd`) is the lender OA ships. Only registered
+  engine-provider programs hold `abstraction.storage/borrow`, and no
+  application receives a handle. [Model loans](CONTRACT.md#model-loans) has
+  the rules.
 
 ## Content references: manifests, holds, inventory
 
@@ -318,38 +356,25 @@ arrives. A `Hold` records one program's declared or observed dependence on a
 manifest or digest, carried by a `Holder`. `Dangling` records an index entry
 naming content no store holds.
 
-**Served today.** `Inventory` composes designated sources into one read: `go/service`
-registers it with `Host.EnableInventory`, the runtime wires it in
-`serve/runtime_inference.go`, and the facade resolves it with
-`Machine.ResolveStorageInventory`. `InventorySource` is served by the sibling
-layer `abstraction-storage-over-local-stores`'s `inventoryd` (not yet published
-as its own repository), answering `Describe`, `Snapshot`, `Observe` and
-`Verify` for what it reads on one machine; `content.thrift`'s service doc
-states the runtime accepts a source only under an
-`abstraction.storage/inventory.provide` rule, naming sources that never talk
-to applications directly.
+Every one of the five services has a generated codec and wire-level client in
+Go, C++, Python, Rust and JavaScript, starting in
+[`go/abstraction/storage/content/rec.go`](go/abstraction/storage/content/rec.go).
+Service availability depends on runtime composition:
 
-**Generated contracts and runtime composition.** Every one of the five services
-has a generated request/reply codec and wire-level client in Go, C++, Python, Rust and JavaScript —
-`ManifestsClient`, `HoldsClient`, `ContentRemoverClient` among them — starting
-in [`go/abstraction/storage/content/rec.go`](go/abstraction/storage/content/rec.go)
-and mirrored in `cpp/abstraction/storage/content/rec.h`,
-`py/abstraction/storage/content/_codec.py`, `rs/abstraction/storage/content/rec.rs`
-and `javascript/js/abstraction/storage/content/index.d.mts`. Service availability
-depends on runtime composition.
-
-- **`Manifests`** — no server registers it; the facade has no
-  `ResolveStorageManifests`.
+- **`Inventory`** composes designated sources into one read. `go/service`
+  registers it with `Component.EnableInventory`, and the facade resolves it
+  with `Machine.ResolveStorageInventory`. The Windows runtime also considers
+  its reports when deciding whether it can remove content.
+- **`InventorySource`** is served by `inventoryd` from
+  [abstraction-storage-over-local-stores](https://github.com/openabstractions/abstraction-storage-over-local-stores).
+  The runtime accepts a source only under an
+  `abstraction.storage/inventory.provide` rule.
 - **`Holds`** — in the Windows runtime that composes Storage removal, the
-  bound program can declare, release, and renew its own holds. The catalogue
-  records `abstraction.storage/holds.manage` on the literal resource `self`.
-  The owner-account check and explicit refusal still apply.
+  bound program can declare, release, and renew its own holds
+  (`abstraction.storage/holds.manage` on the literal resource `self`).
 - **`ContentRemover`** — the Windows Storage removal composition exposes
-  the existing `abstraction.storage/content.remove` action.
-
-`Inventory` exposes reports from designated `InventorySource` providers. The
-Windows runtime also considers those reports when deciding whether it can remove
-content.
+  `abstraction.storage/content.remove`.
+- **`Manifests`** — no server registers it.
 
 ## Explicit native providers
 
@@ -362,12 +387,6 @@ selecting such a provider owns its filesystem access and lifecycle. The
 service composes these providers; normal clients use the content-reader
 contract. Existing provider data need not be copied into an application-owned
 store to use the service.
-
-Go provider sources require Go 1.26 and the identity module. Install coordinated
-source/package revisions as documented by the selected client. Development
-package metadata does not establish a registry release. See the source tests and
-[coverage](https://github.com/openabstractions/abstractions)
-for scoped evidence rather than a blanket cross-language provider verdict.
 
 ## Obtain
 
@@ -386,14 +405,11 @@ Install the runtime first: https://openabstractions.org/adopt.html
 Content-reader and content-writer are implemented, tested and reachable
 through the facade in Go, C++, Python and Rust, and through the generated
 protocol client in JavaScript. Content-changes has the same clients and is
-served only by a host that enables it; the runtime does not. The content-references services are
-generated in every language, with `InventorySource` served by a sibling
-layer's provider and `Inventory` served by the runtime; `Manifests`, `Holds`
-and `ContentRemover` are undeployed, per the section above. This section
-describes current source. Service support and language clients are separate
-from published package availability and native platform qualification.
-Current macOS source supplies Program proof over XPC; no macOS transcript
-records it yet.
+served only by a host that enables it; the runtime does not. Service support
+and language clients are separate from published package availability and
+native platform qualification. Current macOS source supplies
+[Program](https://openabstractions.github.io/reference.html#concept-identity.listener-program-need)
+proof over XPC; no macOS transcript records it yet.
 
 An application reaching this service on another machine's runtime is not
 built: no remote binding of `content-reader@1` or `content-writer@1` exists.
@@ -426,9 +442,10 @@ This reference records compiled receiving support; RIGHTS.json names the compila
 
 | Action | Resource profile | Owning operations | First-use targets | Compiled receiver |
 |---|---|---|---|---|
+| `abstraction.storage/borrow` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/loan@1#Borrow` | `none` | served in compiled context |
 | `abstraction.storage/content.observe` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-changes@1#Observe`, `abstraction.storage/content-changes@1#List` | `none` | served in compiled context |
-| `abstraction.storage/content.read` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-reader@1#Open`, `abstraction.storage/content-reader@1#Read`, `abstraction.storage/inventory@1#List`, `abstraction.storage/inventory@1#ListStore`, `abstraction.storage/inventory@1#Holders`, `abstraction.storage/inventory@1#Unheld`, `abstraction.storage/inventory@1#Find` | `none` | served in compiled context |
-| `abstraction.storage/content.remove` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-remover@1#Remove` | `none` | served in compiled context |
+| `abstraction.storage/content.read` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-reader@1#Open`, `abstraction.storage/content-reader@1#Read`, `abstraction.storage/content-reader@1#Missing`, `abstraction.storage/inventory@1#List`, `abstraction.storage/inventory@1#ListStore`, `abstraction.storage/inventory@1#Holders`, `abstraction.storage/inventory@1#Unheld`, `abstraction.storage/inventory@1#Find` | `none` | served in compiled context |
+| `abstraction.storage/content.remove` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-remover@1#Remove` | Legacy `exact` | served in compiled context |
 | `abstraction.storage/content.write` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/content-writer@1#Begin`, `abstraction.storage/content-writer@1#Append`, `abstraction.storage/content-writer@1#Commit` | Legacy `consuming_paired` | served in compiled context |
 | `abstraction.storage/holds.manage` | `abstraction.storage/holds-self@1` | `abstraction.storage/holds@1#Hold`, `abstraction.storage/holds@1#Release`, `abstraction.storage/holds@1#Renew` | `none` | served in compiled context |
 | `abstraction.storage/inventory.provide` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/inventory-source@1#Describe`, `abstraction.storage/inventory-source@1#Snapshot`, `abstraction.storage/inventory-source@1#Observe`, `abstraction.storage/inventory-source@1#Verify`, `abstraction.storage/inventory-source@1#Remove` | `none` | served in compiled context |

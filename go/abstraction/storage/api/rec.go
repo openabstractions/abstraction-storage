@@ -958,3 +958,8 @@ Path(reference Ref)(string,error)
 type Writable interface{
 Commit(reference Ref)error
 }
+
+type Reserving interface{
+Reserve(digest string, size int64)(Ref,error)
+Discard(reference Ref)error
+}

@@ -3,10 +3,43 @@ package layout
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/openabstractions/abstraction-identity/fileid"
 )
+
+func checkInspectionParity(t *testing.T, f *os.File) Entry {
+	t.Helper()
+	path, err := Inspect(f.Name())
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := InspectHandle(f)
+	if err != nil || !reflect.DeepEqual(held, path) {
+		t.Fatalf("held entry %+v, %v, want path entry %+v", held, err, path)
+	}
+	return held
+}
+
+func TestInspectHandleUsesThePrivateDirectoryRule(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "owned")
+	if err := Ensure(path, path); err != nil {
+		t.Fatal(err)
+	}
+	pathEntry, err := Inspect(path)
+	if err != nil || !pathEntry.Private {
+		t.Fatalf("private path entry %+v, %v", pathEntry, err)
+	}
+	held, err := fileid.Open(t.Context(), fileid.Self, path, fileid.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	checkInspectionParity(t, held.File())
+}
 
 // [STO-L9] [STO-L6] Every root of an isolated location and every child made
 // below it is owner-only, and all of them lie under the isolated root.

@@ -17,7 +17,7 @@ int main(int argc,char**argv){try{
  if(mode=="open"){std::cout<<r.handle<<" "<<r.size<<'\n';return 0;}
  std::string bytes;for(std::int64_t offset=0;;){auto result=client.read(r,offset,4);check(result.outcome=="data");const auto& c=*result.chunk;bytes.append(c.data.begin(),c.data.end());offset+=c.data.size();if(c.eof)break;}
  check(bytes=="content fixture bytes");check(client.close(r).outcome=="closed");check(client.read(r,0,4).outcome=="gap");
- abstraction::ipc::CancellationSource cancelled;cancelled.cancel();refuses([&]{client.with_cancellation(cancelled.token()).open(digest);});refuses([&]{client.with_deadline(abstraction::ipc::Clock::now()).open(digest);});
+ abstraction::ipc::CancellationSource cancelled;cancelled.cancel();refuses([&]{client.with_cancellation(cancelled.token()).open(digest);});refuses([&]{abstraction::storage::Client(argv[1],abstraction::ipc::Clock::now()).open(digest);});
  missing_chunk_refused();abstraction::storage::content::ReadResult bad;bad.outcome=abstraction::storage::content::ReadOutcome::Data;bad.chunk=abstraction::storage::content::Chunk{0,r.size,{},true};refuses([&]{abstraction::storage::content_detail::read(bad,r,0,4);});
  std::cout<<"PASS bounded bytes, explicit unverified claim, release/gap, cancellation/deadline\n";return 0;
 }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 1;}}

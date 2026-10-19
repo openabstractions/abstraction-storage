@@ -5,8 +5,10 @@ package layout
 import (
 	"errors"
 	"fmt"
+	"os"
 	"unsafe"
 
+	"github.com/openabstractions/abstraction-identity/fileid"
 	"golang.org/x/sys/windows"
 )
 
@@ -27,6 +29,8 @@ const (
 // trustedInstaller is NT SERVICE\TrustedInstaller.
 const trustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464"
 
+const entrySecurity = windows.OWNER_SECURITY_INFORMATION | windows.DACL_SECURITY_INFORMATION
+
 // readEntry reads one entry's owner and DACL. A reparse point is reported as
 // a link for a root (STO-L9); a machine entry is judged by what a reader
 // opens (STO-L4).
@@ -43,14 +47,45 @@ func readEntry(p string, machine bool) (Entry, error) {
 	if err != nil {
 		return e, err
 	}
-	e.Exists = true
-	e.Dir = attributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
-	e.Link = attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && !machine
-	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT,
-		windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+	sd, err := windows.GetNamedSecurityInfo(p, windows.SE_FILE_OBJECT, entrySecurity)
+	if err != nil {
+		return withAttributes(e, attributes, machine), err
+	}
+	return classify(e, attributes, sd, machine)
+}
+
+func readHandleEntry(f *os.File) (Entry, error) {
+	e := Entry{Path: f.Name()}
+	metadata, err := fileid.ReopenMetadata(f)
 	if err != nil {
 		return e, err
 	}
+	defer metadata.Close()
+	h := windows.Handle(metadata.Fd())
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(h, &info); err != nil {
+		return e, err
+	}
+	sd, err := windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, entrySecurity)
+	if err != nil {
+		return withAttributes(e, info.FileAttributes, false), err
+	}
+	e, err = classify(e, info.FileAttributes, sd, false)
+	if err != nil {
+		return e, err
+	}
+	return inspectHeldDirectoryPrivacy(e, metadata), nil
+}
+
+func withAttributes(e Entry, attributes uint32, machine bool) Entry {
+	e.Exists = true
+	e.Dir = attributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0
+	e.Link = attributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 && !machine
+	return e
+}
+
+func classify(e Entry, attributes uint32, sd *windows.SECURITY_DESCRIPTOR, machine bool) (Entry, error) {
+	e = withAttributes(e, attributes, machine)
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return e, err
@@ -99,6 +134,10 @@ func readEntry(p string, machine bool) (Entry, error) {
 			return e, fmt.Errorf("its DACL holds an entry of type %d", ace.Header.AceType)
 		}
 		who := holderOf((*windows.SID)(unsafe.Pointer(&ace.SidStart)), user.User.Sid)
+		if (*windows.SID)(unsafe.Pointer(&ace.SidStart)).String() == ownerRights {
+			// OWNER RIGHTS grants the folder's owner, and only the owner.
+			who = e.Owner
+		}
 		switch {
 		case uint32(ace.Mask)&write != 0:
 			e.Writers = appendOnce(e.Writers, who)
@@ -108,6 +147,10 @@ func readEntry(p string, machine bool) (Entry, error) {
 	}
 	return e, nil
 }
+
+// ownerRights is the OWNER RIGHTS SID. Python's mkdir with mode 0700 and
+// other owner-only creators grant it in place of the account's own SID.
+const ownerRights = "S-1-3-4"
 
 func holderOf(sid, user *windows.SID) Holder {
 	switch s := sid.String(); {

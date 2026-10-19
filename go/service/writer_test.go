@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	casapi "github.com/openabstractions/abstraction-cas/go/api"
@@ -55,6 +56,12 @@ func (s *countedStore) Find(d string) (storage.Ref, bool) {
 func (s *countedStore) Place(d string, n int64) (storage.Ref, error) {
 	s.places.Add(1)
 	return s.ContentStore.Place(d, n)
+}
+
+// Reserve counts as a placement: both are the provider's staging effect.
+func (s *countedStore) Reserve(d string, n int64) (storage.Ref, error) {
+	s.places.Add(1)
+	return s.ContentStore.Reserve(d, n)
 }
 
 type writerCase struct {
@@ -118,9 +125,42 @@ func (k *writerCase) restart(t *testing.T, now func() time.Time) {
 	k.w, k.c = w, writeReceiver{w, "account-program", nil, context.Background()}
 }
 
+// stopOwners rewrites every owner record under root to name a process that
+// no longer runs, as a crashed writer's records do after a restart.
+func stopOwners(t *testing.T, root string) {
+	t.Helper()
+	records, _ := filepath.Glob(filepath.Join(root, "incoming", "*.owner"))
+	for _, path := range records {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var o map[string]any
+		if err := json.Unmarshal(data, &o); err != nil {
+			t.Fatal(err)
+		}
+		o["birth"] = "stopped"
+		if data, err = json.Marshal(o); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func named(body []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(body)) }
 
+// staging is the path of the digest's reservation, or a path that does not
+// exist when the digest has none. Each upload reserves under a name of its
+// own (STO-W17).
 func (k writerCase) staging(digest string) string {
+	matches, _ := filepath.Glob(filepath.Join(k.root, "incoming", "sha256-"+digest[7:]+".*"))
+	for _, m := range matches {
+		if !strings.HasSuffix(m, ".owner") {
+			return m
+		}
+	}
 	return filepath.Join(k.root, "incoming", "sha256-"+digest[7:])
 }
 
@@ -327,9 +367,17 @@ func TestWriterIdentitySurvivesRestartWithinRetention(t *testing.T) {
 	}
 	other := named([]byte("different content"))
 
-	// Crash: the old lifetime is never closed and its staging remains.
+	// Crash: the old lifetime is never closed and its staging remains. The
+	// restarted process opens the store, which removes the stopped writer's
+	// partial reservation (STO-W9, STO-W18).
 	restarted := time.Now()
 	k.restart(t, func() time.Time { return restarted })
+	stopOwners(t, k.root)
+	reopened, err := storage.NewContentStore("fixture", k.root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.store.ContentStore = reopened
 	if _, err := os.Stat(k.staging(partialDigest)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("restart left staging of an unfinished upload", err)
 	}
@@ -492,5 +540,44 @@ func TestWriterMismatchExpiryLimitsAndClose(t *testing.T) {
 	}
 	if k.blobs(t) != 0 {
 		t.Fatal("unexpected committed objects")
+	}
+}
+
+// A writer reports an object the store already holds only after the
+// object's folder flushed: a commit whose folder flush failed leaves its
+// object findable, and the next writer that finds it makes its name durable.
+func TestWriterFlushesAFoundObjectBeforePresent(t *testing.T) {
+	k := newWriterCase(t, 100)
+	body := []byte("bytes a failed flush left")
+	digest := named(body)
+	ref, err := k.store.ContentStore.Place(digest, int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(k.store.Path(ref), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := k.store.ContentStore.Commit(ref); err != nil {
+		t.Fatal(err)
+	}
+	var flushed []string
+	saved := syncFound
+	t.Cleanup(func() { syncFound = saved })
+	syncFound = func(dir string) error {
+		flushed = append(flushed, dir)
+		return errors.New("injected folder flush failure")
+	}
+	refused, _ := k.c.Begin(strings.Repeat("u", 32), digest, int64(len(body)))
+	if refused.Outcome.String() != "unavailable" {
+		t.Fatalf("a found object whose folder did not flush answered %v", refused.Outcome)
+	}
+	found, _ := k.store.ContentStore.Find(digest)
+	if len(flushed) != 1 || flushed[0] != filepath.Dir(k.store.Path(found)) {
+		t.Fatalf("flushed %v, want the object's folder", flushed)
+	}
+	syncFound = saved
+	present, _ := k.c.Begin(strings.Repeat("v", 32), digest, int64(len(body)))
+	if present.Outcome.String() != "present" {
+		t.Fatalf("a found object answered %v after its folder flushed", present.Outcome)
 	}
 }

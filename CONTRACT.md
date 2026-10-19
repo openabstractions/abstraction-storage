@@ -111,6 +111,22 @@ version, so this page carries no prose-to-wire table.
   protocol MUST NOT expose a private backing path.
 - **[STO-R13] Caller-retained handles.** A handle is a caller-retained
   value; the client MUST maintain no private path cache.
+- **[STO-R14] Batch existence.** `Missing(digests)` names 1 to 256
+  canonical digests and MUST answer `invalid` when any is not canonical.
+  The service MUST decide every distinct digest under the read policy `Open`
+  uses before it looks any digest up. A digest the policy refuses MUST be
+  reported missing, so the answer reveals the store's contents only for
+  digests the caller may read (ruling 2026-11-22, STORAGE-MISSING-BATCH). The
+  call MUST answer `forbidden` for an unproven caller and for a caller the
+  policy refuses every asked digest, and `unavailable` when any decision
+  cannot be made, with an empty list for each of these. `answered` lists the
+  missing digests in the order asked with repeats removed. `Missing` opens no
+  handle and holds no handle slot; a policy that marks content as being read
+  MAY tell its decisions apart (`service.MissingCallFrom`). A service from
+  before `Missing` answers `unknown_method`. Held by
+  `go/service/missing_test.go` (`TestMissingDecidesBeforeLookup`) and
+  `serve/runtime_content_missing_test.go`
+  (`TestRuntimeContentMissingAnswersUnderReadRights`).
 
 Native Go `Store`/`Local` lack context parameters and remain trusted bounded
 provider callbacks: this wrapper cannot forcibly cancel a blocking custom
@@ -275,6 +291,114 @@ service/transport refusal, with content state held by its Go owner.
   `abstraction-facade` perform these steps: request, wait, then write. They
   first read the leading bytes and ask nothing for bytes that fit another
   profile or none.
+- **[STO-W14] The disk's floor.** Rulings 2026-11-22
+  (STORAGE-HOLDS-AND-QUOTA) apply download `DL-R45` to every app's writes. A
+  host that configures the write guard keeps a floor of free space on the
+  volume that holds its store; the runtime's floor is the smaller of 1 GiB
+  and 2% of the volume. `Begin` of bytes the store does not hold MUST return
+  `exhausted` when its declared size would leave less free space than the
+  floor, before any byte is staged. The bytes its live uploads have not yet
+  written count as used. The refusal reads `resource_exhausted` in every
+  translation (`abstraction-ipc` IPC-E2), and the host writes one log line
+  naming the bytes the write needs, the bytes the disk has free and the
+  floor. Content the store already holds and a declared size of zero are
+  never refused for room. A volume whose space cannot be read takes the
+  write. `Usage` names the caller's free bytes and the floor. `Usage` is a
+  method added to the published `content-writer@1`, the additive CONV-V1
+  route the 0.8.1 wire ruling takes
+  (`decisions/RULING-2026-11-23-081-wire-compat.md`),
+  since `BeginResult` refuses unknown fields.
+- **[STO-W15] The per-app budget.** The person's `storage_app_budget`
+  setting (`abstraction-config`) bounds each program's bytes, and it is off
+  by default: the floor protects the disk without a guess at each app's
+  needs. A program's bytes are the present objects it committed through
+  this writer or names with an active declared hold, each counted once for
+  that program. With the budget on, `Begin` of bytes that program does not
+  already hold MUST return `exhausted` when its bytes, its live uploads'
+  remaining bytes and the declared size together exceed the budget, with
+  one log line naming the program, its bytes and the budget. The record of
+  who committed what is accounting: a record that does not read starts
+  afresh, and a full one leaves a commit unattributed with one log line.
+  `Usage` names the caller's bytes and the budget, which is absent when
+  off.
+- **[STO-W16] The operator's removal and usage.** On Windows the runtime
+  serves `holds@1`, `content-remover@1` and the operator's private removal
+  catalogue (`inventory-source@1` under `RemovalInventoryGuarantee`) on its
+  storage endpoint, under the rights actions
+  `abstraction.storage/holds.manage` and `abstraction.storage/content.remove`;
+  the operator resolves them with `ResolveStorageRemover` and
+  `ResolveStorageRemovalInventory`. Holds name committed content of the
+  runtime's own store. The remover and the catalogue answer its bound Panel
+  alone. The catalogue lists the runtime's committed content and OA's
+  model files (store `oa-models`), largest first; a model file's locator is
+  the store's name, its digest and its file name, joined by `/`. Listing,
+  checking a candidate and `Usage` decide only the Panel's read admission
+  and ask nothing. `Remove` decides `abstraction.storage/content.remove`:
+  the exact rule on resource `account` is the person's lasting answer to the
+  question "Allow OpenAbstractions Panel to remove models and files?", which
+  the first removal asks once and which refuses that removal `forbidden`
+  until it is answered. A store's own rule refuses only when the person
+  denied it. Every removal runs under a ticket bound to the object as the
+  check observed it, records the person's click in the Asks book before any
+  file goes, and holds no lease the resource service grants on its digest.
+  A model file is removed by its store's owner under the lock the model
+  catalogue's settle pass takes (provider kit INF-MP16), so the two never
+  both decide over one file: each plain file goes with every recorded name,
+  then each package. A model an app reads by its path is `held` and keeps
+  every file. A file a loader holds open stops the removal `busy`, and the
+  model keeps what remains. `Usage` lists, for at most 256 programs, the
+  bytes `STO-W15` counts, with the bytes no program committed or holds.
+- **[STO-W17] Each writer owns its reservation.** `storage.thrift`'s
+  optional `Reserving` interface (`abstraction.storage/reserving@1`) gives a
+  direct provider one reservation per writer: `Reserve(digest, size)` and
+  `Discard(reference)`. A provider offering `Reserving` MUST give each
+  `Reserve` its own reservation, created exclusively, and MUST NOT
+  truncate, remove or publish another reservation's bytes through `Discard`
+  or `Commit`. `Writable.Commit` on a reserved `Ref` publishes that
+  reservation alone, and never replaces an object already under its
+  digest: it then discards the reservation and acknowledges the object.
+  When the writer's provider offers `Reserving`, each upload stages in its
+  own reservation, opened without truncation and discarded by its own
+  `Ref`. At startup the writer asks the provider to remove the stopped
+  reservations of each unfinished upload's digest, whatever their size,
+  and leaves `Place`'s shared location to its own writer. A provider
+  offering only `Place` keeps its shared location. Go: `storage.Reserving`,
+  `ContentStore.Reserve`, `ContentStore.Discard`.
+- **[STO-W18] A stopped writer's reservation is recovered.** A provider MUST
+  remove a stopped writer's reservation, or publish it only after its bytes
+  hash to the digest. It MUST NOT publish unverified bytes, and it MUST NOT
+  touch a committed object. `ContentStore` keeps an owner record beside
+  each reservation naming the writer's host, process id and process
+  creation time; the host is its name and, on Windows and Linux, a hash of
+  its machine id. A writer on this host is stopped when no process with that
+  id and creation time exists. A writer on another host, or one whose
+  process cannot be read, is stopped once neither its reservation nor its
+  record changed for one hour. Store open removes stopped reservations
+  short of their declared size. `Reserve` first hashes the digest's stopped
+  full-size reservations and a read-only full-size shared one, publishes a
+  match and removes the rest. Each removal and publication writes one log
+  line naming the digest and the cause.
+- **[STO-W19] The operator keeps a model file in the download archive.**
+  (Ruling m-2, `decisions/RULING-2026-12-05-big-batch.md` section 2.) On the
+  storage endpoint of `STO-W16`, the private Panel protocol
+  `OA/storage-archive-keep@1` reads whether the person's download archive
+  holds one of OA's model files, starts or resumes a copy of it there, and
+  removes the PC's copy. Read names the file's digest and decides only the
+  Panel's read admission; it removes nothing and asks nothing. A read that
+  names the state it last saw waits on the archive's change events and on
+  the end of the file's removal, within the call's deadline, and runs no
+  timer. Copy writes to the person's archive and is admitted as
+  `OA/storage-archive-restore@1` admits the Panel. Remove takes the file's
+  removal ticket and runs `STO-W16`'s model removal. After the person's
+  click is recorded, the keeper reads the archive copy in full and compares
+  its SHA-256 with the file's; the call answers `verifying` and the removal
+  goes on for the endpoint's lifetime. Under the model catalogue's lock,
+  right before any file goes, the archive copy must still be the occurrence
+  that hash read. Otherwise the removal ends `not_kept` with nothing
+  removed. The next read of the file answers the removal's outcome once.
+  Storage names no archive folder: the runtime supplies the download
+  archive (`DL-R62`) as the keeper. Go: `service.ArchiveKeep`,
+  `RemovalOptions.ArchiveKeep`.
 
 Go `client.NewWriter`, `NewRequestID` and `Writer.Begin/Append/Commit/Abort`
 validate result invariants; `Writer.Write` resumes by identity, follows
@@ -285,6 +409,7 @@ throws `WriteOutcome` from `write`. Facade resolution uses
 Python `Writer` resolves through `Machine().resolve_storage_writer` and Rust
 through `resolve_storage_writer`; JavaScript has the generated writer codec
 and protocol client only.
+Go `blob.Put` runs `STO-W17`'s writer side, keeps a Place-only provider's shared location, and verifies size and digest before `Commit`.
 
 ## Changes
 
@@ -406,6 +531,7 @@ finds no server.
   keeps no declared-hold table and no observation history, so `Unheld` MUST
   return `unavailable` rather than report content as unheld on one reading.
   `grace_ms` and `audit_retention_ms` MUST be zero on every page.
+  Amended by `STO-I10` (2026-11-23).
 - **[STO-I9] Store-scoped List avoids unrelated sources.** `ListStore(store,
   continuation, limit)` MUST authorize before reading a source, then invoke
   only designated sources whose accepted store set includes the exact
@@ -414,6 +540,19 @@ finds no server.
   filtered to that exact store; dangling references are omitted because they
   do not identify a store. The frozen continuation MUST bind both caller and
   store. The global `List` behavior is unchanged.
+- **[STO-I10] Unheld answers where holds are kept.** A host that serves
+  `holds@1` keeps the declared-hold table `STO-I8` finds missing, and its
+  `Unheld` answers. An item is a cleanup candidate once two compositions at
+  least `grace_ms` apart agree that no program holds it: no active declared
+  hold names it or one of its digests, no source reports a hold on it, and
+  no dangling reference expects its digest. A declared hold that ended
+  after the first of the two restarts the wait. The runtime's own
+  committed content joins the sources' records. Candidates come oldest
+  first by modification time, then items without one. Pages carry the
+  host's `grace_ms` and `audit_retention_ms`. A host without the table
+  answers `unavailable` as `STO-I8` states. A candidate is a removal
+  candidate under its class (`STO-T8`); classification still grants no
+  removal, which `STO-W16` decides.
 
 Cross-account content grants, public release pins and remote transports
 remain separate obligations. Current macOS source supplies Program proof
@@ -482,6 +621,23 @@ S12 in the same commit that adds these ids.
   Logging owns the `logs` class and its retention. A Panel using this
   inventory reports the content store and logs; working folders and staging
   outside the store remain under their owning module's collection rules.
+- **[STO-T9] Scrub.** On the collector's daily cadence (`STO-T5`) the
+  runtime MUST rehash committed blobs of its own content store in name
+  order, continuing after the last blob the previous pass finished. One pass
+  hashes at no more than 64 MiB a second, starts no blob once it has hashed
+  16 GiB, and ends within two hours. A blob whose bytes do not hash
+  to its name MUST move to the store's `quarantine` folder under a fresh name,
+  bytes intact, and MUST leave one `STO-T6` record: `class` (`tmp` when
+  request input or generated-output provenance names it, otherwise `cache`),
+  `key`, `level` `default`, `kind` `scrub`, the `actual` digest and the
+  quarantine `name`, at warning level. A scrub MUST NOT delete, MUST NOT
+  follow a link or junction, and moves a blob only while its name still holds
+  the exact file it hashed, unchanged. A moved blob reads as `not_found`
+  (`STO-R1`); a store serving `content-changes@1` reports it `removed` at its
+  next listing (`STO-O3`). Held by `go/content_scrub_test.go`,
+  `go/content_scrub_windows_test.go` and
+  `serve/runtime_content_scrub_test.go`
+  (`TestRuntimeContentScrubQuarantinesCorruptBlob`).
 
 `abstraction-logging/CONTRACT.md` `LOG-S14`, `abstraction-config/CONTRACT.md`
 `CFG-R4` and `CFG-S2`, and `abstraction-download/CONTRACT.md` `DL-R37`
@@ -756,12 +912,19 @@ job record whose lease they hold, under the job store
 | content-reader@1 | `Open` | `opened`, `not_found`, `forbidden`, `invalid`, `unsupported`, `unavailable`, `exhausted` |
 | content-reader@1 | `Read` | `data`, `gap`, `forbidden`, `invalid`, `unavailable`, `changed` |
 | content-reader@1 | `Close` | `closed`, `gap`, `forbidden` |
+| content-reader@1 | `Missing` | `answered`, `forbidden`, `invalid`, `unavailable` |
 | content-writer@1 | `Begin` | `started`, `committed`, `present`, `forbidden`, `invalid`, `conflict`, `too_large`, `busy`, `unsupported`, `unavailable`, `exhausted` |
 | content-writer@1 | `Append` | `accepted`, `gap`, `forbidden`, `invalid`, `out_of_order`, `too_large`, `unavailable` |
 | content-writer@1 | `Commit` | `committed`, `gap`, `forbidden`, `incomplete`, `mismatch`, `unavailable` |
 | content-writer@1 | `Abort` | `aborted`, `gap`, `forbidden` |
 | content-changes@1 | `Observe`/`Snapshot` | `page`, `gap`, `forbidden`, `invalid`, `unavailable` |
 | inventory@1 | `List`/`Holders`/`Unheld`/`Find` | `page`, `gap`, `forbidden`, `invalid`, `unavailable` |
+| content-writer@1 | `Usage` | `available`, `forbidden`, `invalid`, `unavailable` |
+| content-remover@1 | `Remove` | `removed`, `not_found`, `held`, `busy`, `unsupported`, `forbidden`, `invalid`, `unavailable` |
+| content-remover@1 | `Usage` | `available`, `forbidden`, `invalid`, `unavailable` |
+| holds@1 | `Hold` | `held`, `unknown_target`, `conflict`, `forbidden`, `invalid`, `exhausted`, `unavailable` |
+| holds@1 | `Release` | `released`, `unknown`, `forbidden`, `invalid`, `unavailable` |
+| holds@1 | `Renew` | `renewed`, `unknown`, `expired`, `forbidden`, `invalid`, `unavailable` |
 
 `evidence`: `hashed`, `named`, `foreign`, `none`. `verification`:
 `unverified`. `ChangeKind`/`SourceChangeKind`: `added`, `removed` (and, on a
@@ -776,6 +939,543 @@ which applies caller rights. Providers admit designated runtime programs.
 The initial implementation and placement guarantees are documented in
 [modelbridge's contract](https://github.com/openabstractions/abstraction-provider-modelbridge/blob/main/CONTRACT.md).
 An independent provider implements the storage API without importing modelbridge.
+
+## Model span records
+
+**[INF-MS7] Span record.** OA's own record of an object is its `sha256:`
+digest, its length and the SHA-256 of each `ChunkSize` span of its bytes,
+made only when OA hashed every byte: by a fill that hashed the whole object
+(INF-MS2, INF-MS8) and by the packer, which hashes the object it packs
+(INF-MP6). Storage's `SpanRecords` keeps one record per digest in a folder
+of the provider host's private state, bound to the span size, and is the
+one place OA reads span digests from before it trusts them (INF-MP1). A
+record that does not parse, names another digest or span size, or holds the
+wrong number of spans is no record: the next fill hashes the whole object.
+A record that could not be written leaves no record, and the fill that
+made it reports the failure on its section (`Section.RecordErr`, INF-MS8).
+A record is written to a `.record-` file in the folder and renamed into
+place; opening the folder removes such files a killed writer left, each
+over an hour old, and leaves a younger one another process is writing. The
+folder is private to this account through OA's one private-folder helper,
+abstraction-identity's `go/privatedir` (identity ID-D1), the same one the
+engine socket root uses (INF-EL2): created with a protected DACL that allows this
+account and SYSTEM, set at CreateDirectory, on Windows and mode 0700
+elsewhere; a folder that is a file or a link, that another principal owns,
+or whose DACL is inherited or admits anyone else (any group or other bit,
+elsewhere) is refused (`privatedir.ErrNotPrivate`). The account stays the
+boundary, as for the section itself (INF-MS3). The record lives with the fill and
+the span size, beside the engine-file records the same host keeps (INF-F2),
+and never crosses machines; `abstraction.storage` keeps the object's
+identity (MEMORY-LENDING.md §2, §3).
+
+## Model pack storage
+
+The 2026-11-30 Storage model-file ruling governs service authority, choice,
+and repair for the 0.9.0 cut. These requirements specify the existing pack
+operations that Storage owns.
+
+**[INF-MP13] Admission.** Rulings 2026-11-22 §2 (Decoding devices: proof is
+paid once, never at load). A package is admitted as a representation of
+file digest D once, when it enters OA's store, off the load path, and a
+load trusts the admission. `Admit` takes the archive's absolute path, D,
+and the archive's bytes digest when the catalogue vouches for one. It opens
+the archive with other writers and deleters refused on Windows (elsewhere
+the account stays the boundary), notes the file's identity (volume and file
+ID and last-write time on Windows; device, inode and modification time
+elsewhere) and hashes all of its bytes; a vouched digest that differs is
+refused (`modelfiles.ErrDigest`) before anything is parsed. It reads the
+archive through the same handle with `ReadZip`'s checks (INF-MP6) and
+refuses an archive holding no file of D (`modelfiles.ErrDigest`), a file of
+delta units (`errors.ErrUnsupported`; delta units stay out of 0.9.0), and
+an index whose length or spans differ from OA's existing span record of D
+(`modelfiles.ErrDigest`). A package with no vouched digest is decoded whole
+(`Restore`); every span and the whole object must hash to the index's
+spans and to D, and the index's spans then become OA's span record of D
+when none exists (INF-MS7). A vouched package is not decoded and writes no
+span record: its first load's first proof hashes it whole (INF-MS10).
+A package OA's own pack wrote (INF-MP15) is admitted as `packed`: other
+bytes than the digest the pack computed as it wrote are refused as for a
+vouched package, and the package is then decoded whole as an unvouched one
+is, its spans becoming OA's span record of D when none exists.
+`Admit` then records the admission: the archive's bytes digest, D, the
+archive's absolute path and identity, its size, the SHA-256 of its index
+entry's bytes, the entry, and how it was admitted (`vouched`, `decoded` or
+`packed`).
+`Admissions` keeps one admission per archive and object in a folder of the
+Storage's model-store state, through `privatedir` as `SpanRecords` does,
+written to an `.admission-` file and renamed into place; opening the folder
+removes such files a killed writer left, each over an hour old, and leaves a
+younger one another process is writing, and an admission that does not
+parse or names another archive or object is no admission. `FillAdmitted`
+takes the archive's bytes digest and D and reads the file at the path the
+admission names. Before a section exists, with `release` called once, it
+refuses (`ErrNotAdmitted`) a package with no admission, a file whose
+identity, size, index bytes or entry for D differ from the admitted ones,
+and OA's span record of D where it differs from the admitted index. A file
+replaced or written since its admission therefore loads only after it is
+admitted again. It reads the archive with `ReadZip`'s checks on every load
+and decodes its units as `FillZipWith` does, a `FixedDevice` included and
+every escape applied, through `SpanRecords.FillAdmitted` (INF-MS10): no
+hash runs on the path to the loan, and the section's proof runs after it.
+A device's output reaches the same background proof, and a device is used
+only after its self-test (INF-MP10). `FillOptions.Length`, when above
+zero, is the object's length the caller counted the section's memory at, and
+an index of another length is refused (`ErrNotAdmitted`) before a section
+exists. Provider hosts load through `FillAdmitted` as INF-MP17 says.
+
+**[INF-MP15] Pack on ingest.** Rulings 2026-11-22 §2 (Store and catalogue:
+when OA packs; Decoding devices: when OA packs the file, the pack checks
+every unit's digest as it writes it). A `Packer` takes a model file whose
+download is proven, its absolute path and digest D, through `Proven`, and
+`Run` packs the queued files one at a time in the background.
+`PackOnIngest` is one attempt, and it never changes or removes the file.
+
+- **When.** The pack waits (`deferred`) while the machine is on battery,
+  while the disk of the file's volume or the package folder's volume is
+  busier than `disk_busy_max` over `disk_window_ms`, while the lease reads
+  held, and while another program holds the file open for writing. The
+  lease is a no-yield acquire of the pack's working set on
+  `lease_resource`, system `memory` (RES-L6): `ResourceLease` takes it from
+  the resource service, labels it, and renews it every `watch_every_ms`,
+  held between 10 ms and 10 s. It answers no yield: the working set is
+  below the instrument's floor, so a yield asked of it reads unanswered and
+  the book ends the lease (RES-L3). A running pack stops and waits when the
+  machine goes on battery or the lease ends, in either of `WriteZip`'s
+  passes, between batches of units. A rate measurement that fails also
+  waits, `measure_tries` times for one file; the file then stays plain with
+  its span record, and the reason is logged. Run tries a deferred file
+  again after `retry_after_ms`. `packpolicy.json`
+  holds these values, and `ParsePackPolicy` refuses values out of bounds.
+  Readings come from resource's platform binding (RES-P1). A reading that
+  fails counts as mains power and an idle disk and is logged.
+- **Which files.** A file a path-reading app also uses stays plain. So do
+  a file that is no safetensors or GGUF file, a file with no tensor this
+  machine encodes faster than its disk reads (a quantised GGUF), and a file
+  whose units all stay stored by INF-MP2 after the first pass. A plain file
+  keeps OA's span record of D beside it (INF-MS7): an existing record is
+  kept. Otherwise each span is copied once into a private buffer, the span
+  and the whole digest are both hashed from that copy, and the record is
+  made once the whole hashes to D.
+- **The proof as it writes.** The file is mapped read-only through a
+  handle that refuses other writers and deleters on Windows. Each of
+  `WriteZip`'s two passes checks every 16 MiB span against OA's span record
+  of D as the span is hashed, and the whole digest against D at the end. A
+  span of other bytes stops the pass before its next batch of units is
+  written. The first pass ends before any byte of the package is written,
+  so other bytes refuse the pack (`modelfiles.ErrDigest`) with nothing
+  written. Every encoded unit is decoded and compared before it is written
+  (INF-MP2). The pack writes no span record. The packed admission decodes
+  the finished package whole, and only that decode makes the record, so a
+  file that changed between two reads of one pass is caught there.
+  Outside Windows, and on a network share, nothing keeps other writers out
+  of the file, and the decode is what proves the package.
+- **Faults.** A memory fault reading the mapped file fails the pack and
+  leaves the process running (`debug.SetPanicOnFault` on every goroutine
+  that reads it). A fault can come from a volume that went away, a sector
+  that could not be read, or a file cut short.
+- **The package.** The pack writes the archive under a `.pack-` name in the
+  package folder, a folder private to this account (`privatedir`), hashing
+  its bytes as it writes. It renames the archive to its bytes digest
+  (`<hex>.oa.zip`) and admits it as `packed` (INF-MP13). A package already
+  standing under that name is admitted in place. One that no longer hashes
+  to its name is OA's own damaged package, and the new package replaces
+  it. Opening a packer removes the `.pack-` files a killed pack left. One it
+  cannot remove is logged and left. One Packer writes in a folder.
+- **The file's path.** The caller passes the path its download wrote.
+  Every byte the pack reads is checked against D, and the package is
+  decoded whole before admission, so the file's location bounds nothing
+  about the package's integrity. The pack opens the plain file read-only
+  and never changes or removes it.
+- **Disk floor.** A packer given a space check asks it, before the first
+  byte of a package, for the plain file's size plus the archive's index
+  allowance on the package folder's volume. A refusal defers the pack. The
+  runtime passes the local download floor (download DL-R45).
+- **Fail open.** A pack that fails or is stopped removes what it wrote,
+  admits nothing and leaves the plain file in use. Every outcome is logged:
+  `packed`, `plain`, `deferred` or `failed`.
+- **The plain file stays.** The pack never removes the plain file. The
+  catalogue removes it once its package's fill is proven (INF-MP16).
+- **Where the runtime packs.** The runtime queues each safetensors or GGUF
+  file its download service proves and delivers (download DL-R51) on a
+  queue of 256 that never blocks the download; a file that finds it full
+  stays plain with one log line. Its packer keeps its span records,
+  admissions, catalogue and packages under `models/` in the runtime's
+  private state. Its lease reads what the runtime's lease book could grant
+  on `memory` without a yield (`Book.Free`, RES-L6) and holds no lease of
+  its own; a book that cannot answer reads held. While a pack runs, the
+  book is read again every `watch_every_ms`, and the lease reads lost once
+  nothing is free. A file another app than OA's own programs submitted,
+  or whose app is unknown, is that app's to read by path: the catalogue
+  records it as read by path (`RecordPathRead`) with no pin, hash or
+  package. OA's own file also counts as read by path, and stays plain with
+  its span record, while a picture app is given OA's picture-model folders
+  (Setup's `model-paths.json`) or that file cannot be read: the runtime
+  cannot tell at the proof where the file is linked next. A packer that
+  cannot open is logged, and the queue is drained.
+
+**[INF-MP16] Catalogue representations.** Rulings 2026-11-22 §2 (Store and
+catalogue; Which copy is kept). OA's catalogue of the model files a machine
+holds keeps one entry per decoded digest D, in a folder private to this
+account (`privatedir`), one file per D. An entry carries D, the file's
+length, whether a path-reading app uses it, and its representations, at
+most 16. Each representation has a kind (`plain` or `oa-archive`), its own
+bytes digest and size, its file's absolute path and identity (volume, file
+ID and last-write time), and for an archive the entry holding D and the
+encodings its units use beside `stored`. A plain representation's digest
+is D. An archive's digest is the package's bytes digest, which differs
+from D. The model contract's `representations` (MODEL-K13) are the same
+words on the wire.
+
+- **Recording.** After each `plain` and `packed` outcome the packer records
+  the plain file, with the identity read while its handle refused other
+  writers, and for `packed` the admitted package. A representation of the
+  same kind and path replaces the older one. A failure to record is
+  logged, and the outcome stands.
+- **Path readers are sticky.** An entry is read by path once any copy of D
+  is, and no later record clears it. A pack of D then builds no package,
+  and no plain file of D is removed.
+- **Reading.** An entry that does not parse, names another D, or carries a
+  representation out of bounds reads as none, with one log line. The next
+  pack records it again.
+- **Choosing.** `Choose(D, byPath)` is the representation a loader fills
+  from. A loader that hands an engine a path gets the plain file. Any other
+  loader gets an archive admitted for D first, its fill being the faster
+  one, then the plain file. A representation whose file is gone or holds
+  another identity, and an archive with no admission at its path, is
+  passed over. `FillAdmitted` checks the archive against its admission on
+  every load (INF-MP13).
+- **Which copy is kept.** A loader that filled D from an archive with
+  `FillAdmitted` and proved the section (`Section.Prove`) reports it with
+  `FillProven`. An unproven section is refused. The archive is then marked
+  fill-proven, and each plain file of D is removed when all of these hold:
+  - `replace_plain` in `packpolicy.json` is true. It says every loader of
+    OA's chooses a representation;
+  - a fill-proven archive of D is one a loader could choose now: not
+    damaged, its file holding the recorded identity and, in the runtime's
+    catalogue, which knows the admissions, admitted at its path;
+  - no path-reading app uses D, by the entry and by the catalogue's
+    path-reader check of each name of that file at that moment;
+  - every name of the file is a recorded plain representation of D, and
+    the file is a regular file whose size and identity are the recorded
+    ones.
+
+  The shipped policy keeps `replace_plain` off until Storage-backed model
+  loads, copy checks, repair, source checks, outside-owner checks, and
+  checked removal are qualified and the security review passes.
+
+  A plain file is all its names (below, "Names of one file"): the
+  recorded names sharing one identity and size are one file, removed
+  together. One name a path reader reads keeps every name. Each name is
+  removed only while the file holds exactly the names still to remove, so
+  a name nobody recorded keeps the file and its other names. A recorded
+  name that is gone leaves the entry. One that holds another file stays in
+  the entry and is never removed by that record. On Windows each name is
+  opened for deletion with other writers and deleters refused, checked
+  through that handle (its link count included) and deleted through it. A
+  file a loader holds open is a sharing violation and stays. Every plain
+  file kept is logged with its reason, and a removed one leaves the entry.
+  Outside Windows the parent folder is opened without following a link,
+  the entry is read through that folder's descriptor without following a
+  link, and the name is unlinked through the same descriptor; only a
+  program of the person's account can replace the name between the check
+  and the unlink.
+
+- **Removal.** The person removes a model file from the Panel's Storage
+  page (storage STO-W16). The runtime's catalogue (`Remove`) takes the
+  folder's lock for that entry, as the settle pass does for each entry, so
+  the two never both decide over one file: a pass after a removal finds no
+  entry, and a removal after a pass finds the plain names gone and passes
+  over them. Every name is checked first: an entry read by path, or a plain
+  file a path-reading app reads now, refuses the removal and keeps every
+  file. Each plain file then goes with all its recorded names, through the
+  same checked deletion as the settle pass, and then each package. A file a
+  loader holds open stops the removal there, and the entry keeps what
+  remains, so the model stays loadable. The entry goes once nothing of it
+  remains. Usage counts what is on disk now (`OnDisk`): each plain file
+  once, whatever its names, and each package. A provider host's catalogue
+  removes nothing.
+- **Who removes.** A provider host opens the catalogue with `KeepPlain`:
+  its `FillProven` marks the archive fill-proven and removes nothing. The
+  runtime's catalogue, which holds the path-reader check, settles every
+  entry with a fill-proven archive (`Settle`) when its packer opens and
+  every `retry_after_ms` after that. The pass logs removals and failures
+  alone; with `replace_plain` off it removes nothing and writes no line.
+- **Writers in several processes.** The runtime's packer and each provider
+  host write the same folder. Every read, change and write of an entry
+  holds an exclusive lock on the folder's `.lock` file (`LockFileEx` on
+  Windows, `flock` elsewhere) beside the process's own mutex, so no writer
+  puts back an entry another changed meanwhile, the sticky path reader
+  above all. Opening a catalogue removes partly written entries under the
+  same lock. A record of another length than the entry is refused, and an
+  entry file that stands and does not read is rebuilt as read by path.
+- **Damaged packages.** A loader whose proof finds other bytes marks the
+  archive damaged (`MarkDamaged`): it loses its proven fill, `Choose`
+  passes it over, and the settle pass never counts it, until a pack records
+  the package again under another identity.
+- **Recorded path readers.** Beside another app's download and a picture
+  app's use of OA's folders (INF-MP15), OA's own loaders that read a file by
+  path record it (`ReadsByPath`, INF-MP17). The record is made when the
+  file is placed, before any launch, and again at each load:
+  - the model host's `models install` records each file of a video set
+    sd-server reads, proved where it lies, under its pin;
+  - the model host, when it is made, records each allowlisted chat model's
+    file, its vision projector and each placed video file. These are not
+    proved there, so none is recorded under a digest of its own:
+    `RecordPathReadOf(path)` records each entry one of whose plain files
+    is that file, by path or file identity (a hard link), and a file no
+    entry holds records nothing;
+  - each llama-server load records a pinned model under its pin after the
+    launch proved it, and an unpinned model and a projector by identity;
+  - the PyTorch provider without sections records each file a load holds
+    and proves where it lies.
+- **`RecordAdmitted`** records a package `Admit` admitted from the NAS, a
+  peer or a mirror as an archive representation of its object, once the
+  file is checked against its admission as `FillAdmitted` checks it.
+- **Other programs' folders.** The runtime's path-reader check counts a
+  plain file as read when, at the moment of removal, any of these holds:
+  - a picture app is given OA's picture-model folders (Setup's
+    `model-paths.json`);
+  - the file lies in a local store the storage inventory reads for
+    another program: a chat-model runner's store, the Hugging Face cache,
+    a picture app's models tree, an extra root;
+  - the file lies in one of Setup's own stores (`oa-catalogue`,
+    `oa-picture`, `oa-chat-<24 hex>`) that a model host entry serves a
+    model from, by the entries read at that moment;
+  - the file lies in a folder a live kept application publishes as an
+    entity of the App Model kind `model_folders`, read through `app_read`
+    (architect ruling 2026-11-24 item 49.4). Each entity's properties name
+    one absolute folder as `{"path": "<folder>"}`. An application opts in by
+    declaring the kind in its served description. The runtime parses no
+    application's configuration file. A folder on no local volume (a UNC or
+    device path) is left out with one log line and never opened;
+  - a link or junction inside any of those folders, or inside a folder
+    such a link reaches, resolves to the file or to a folder holding it;
+  - a link in the model bridge's ledger (`lend@1`) is that file.
+
+  The file and each folder are compared by their handles' final paths,
+  through every link and junction on the way. Setup's own stores hold OA's
+  own downloads, which OA's loaders choose a representation of; they count
+  only through the readers above. A file that lies outside OA's own model
+  folders, the runtime's job store and Setup's own stores by the
+  composition read at that moment, counts as read whatever the readers
+  above say: `LinkResult` names a download in whatever folder OA's program
+  asks for, such as an engine's own folder, and an engine OA's loaders do
+  not serve reads it there by path. Every reading that fails counts the file
+  as read, with one log line: the time before the runtime's inventory is
+  first read; a composition that left out a declared source or a store a
+  source declares and the person did not grant (`inventory.provide`),
+  answered a store from an earlier observation or names a local store with
+  no folder;
+  model host entries that cannot be read (every Setup store then counts);
+  an application that declares `model_folders` and does not answer its
+  read within the runtime's bound (ten seconds) with a page, publishes an
+  entity with no absolute folder, or publishes more than 1,024 folders (4,096
+  for every application together); a final path or a link that cannot be
+  read; folders holding more than two million entries; and a lend ledger or
+  lent link that cannot be read. One reading of the links in the folders
+  serves the checks of one removal pass, at most a minute; each pass reads
+  them afresh. Each pass reads the applications' `model_folders` before it
+  takes the catalogue's lock, and that reading, its failure included, serves
+  the checks for at most a minute. Applications are asked only about a file
+  in OA's own folders.
+- **A plain file that left.** A load that cannot fill a section from the
+  package after the plain file left still loads. `RestorePlain` decodes
+  the admitted package again into a new plain file where the file was
+  placed: through a handle that refuses other writers on Windows, every
+  span and the object hashed against the package's index as the bytes
+  pass, under a temporary name in that folder, and given its name only
+  once complete, by a hard link or, on a volume without them, a move that
+  never replaces (Windows), so no standing file is ever replaced. The
+  folder's volume must hold the file and 2 GiB beside it, or what the
+  loader's `CheckSpace` asks. The file comes back open through a handle
+  that refuses other writers on Windows and is checked to hold the file the
+  restore wrote; a host lends that handle. The catalogue then records the
+  file as read by path, and it stays. A decode that finds other
+  bytes marks the package damaged. A package marked damaged is never
+  decoded into a plain file (`ErrNoPackage`): its model loads from the
+  download archive, which reaches the NAS, or the person downloads it
+  again. A restore partly written by a killed process is removed by the
+  next restore in its folder once it is six hours old. The PyTorch provider
+  restores a file on an engine without sections and when the memory count
+  refuses the package's section (abstraction-provider-pytorch PYTORCH-T12).
+
+- **Names of one file.** Setup's downloads land in the runtime's job store
+  and are hard-linked into Setup's model folders (`LinkResult`, JOB-A17).
+  The job service keeps its own name while another name stands (JOB-A11),
+  so the file has two names. The runtime's job service tells the runtime of
+  each name `LinkResult` makes (`Provider.SetResultLinked`), and the
+  runtime records a name of a safetensors or GGUF file in its catalogue
+  (`RecordName`): every entry one of whose plain files has that file's
+  identity and size gains a plain representation at that name. A name
+  linked before its file's pack recorded the entry waits, at most 256 of
+  them, and is recorded after the next pack result; a name that finds the
+  queue full, or is pushed out, stays unrecorded, and its file keeps every
+  name. The removal above takes the job store's name and Setup's name
+  together, and the job's result then reads as lost (JOB-A10). The disk
+  holds the package alone.
+- **Listing.** The runtime tells its router, beside what the storage
+  inventory holds, each object of its catalogue that `Choose` answers with
+  an admitted archive and one of whose admitted archives a loader's fill
+  proved, the archive the settle pass counts (`Catalogue.Packaged`): store
+  `oa-models`, the object's digest, `hashed` evidence, since the proof
+  hashed the whole object. The name `oa-models` is the runtime's own: a
+  declaration that names it, as an inventory source's store or a
+  file-backed store, has that store refused with one log line, so no
+  program stands in for OA's packages in the listing. A recipe naming the object by digest
+  stays installed (ROUTE-E1) once its plain file left, and its model stays
+  listed and offered. A package no loader filled, such as one of a model an
+  engine reads by path, lists nothing; the plain file is removed only after
+  a proven fill, so no model loses its listing. A package `Choose` passes
+  over (damaged, gone, changed or no longer admitted) lists nothing, and
+  its model then leaves the listing until a plain file or package of it is
+  held again. Setup counts a picture model file as placed while it lies in
+  OA's picture folder at its pinned size or OA's model store holds such a
+  package of it, read through `OpenLoader` (`Loader.Packaged`), so its
+  PyTorch registration keeps serving the set. With a model store Setup
+  cannot read, Setup counts the sets on disk, keeps each set the
+  registration serves and logs one line; an isolated Setup home reads no
+  model store. A set whose files are packages keeps the provider's earlier proof
+  of where it lies across an engine update (`pytorchd models install`
+  reads only files on disk).
+
+  The shipped 0.9.0 policy sets `replace_plain` to false. With that policy,
+  automatic settling keeps every loose file.
+
+  Open item: a real memory lease for the
+  runtime's own pack, in place of its read of `Book.Free`, needs an
+  architect ruling on a hold right on `memory` for the runtime's own
+  program.
+
+**[INF-MP17] Loading from packages.** Rulings 2026-11-22 §2 (Decoding
+devices: a load decodes and lends at once; Loans; amendment to loading
+ruling A4). A provider host loads model files through OA's model store,
+the folder the runtime's packer writes under its private state
+(`modelplace.ModelStoreIn`, `models/`: `spans`, `admissions`,
+`catalogue`, `packages`, `modelpack.Folders`). `OpenLoader` opens it, and
+a store with no catalogue folder yet is `ErrNoStore`: the host then loads
+every file from where it is held, with one log line. The loader's
+catalogue is opened with `KeepPlain`.
+
+- **Choosing.** `Package(D)` is the admitted archive a host whose engine
+  receives bytes as a loan fills D from (`Catalogue.Choose`). With none,
+  the host loads the plain file, and the loader logs why: no entry, no
+  package, a package gone, changed or not admitted, or a package whose
+  proof found other bytes in this process.
+- **Filling.** `Fill` fills the section through `FillAdmitted` with the
+  loader's `DeviceChoice`, by the decode policy its profile names
+  (INF-MP14), and the object length the host counted the section at. No
+  hash runs on the way, and the section is lent at once with `Proven`
+  false.
+- **Proving.** The host calls `Prove` before it lends the section. Prove
+  takes a hold on the section (`Section.Hold`) at once, so an engine that
+  copies the bytes and releases its loan leaves the proof its section,
+  and the section is freed when the proof ends (INF-MS5). The proof runs
+  on a thread in Windows' background processing mode, one at a time per
+  loader. On battery the proof is deferred to the next fill and the hold
+  ends. A proof that finds another running lets its section go at once and
+  waits for a proof from disk: once the running proof ends, each waiting
+  package is checked against its admission and decoded whole on one
+  background-mode worker (`Restore`), every span and the object hashed, and
+  OA's span record written when none exists. A proven fill, from a section
+  or from disk, is reported to the catalogue (`FillProven`). Bytes of
+  another digest, or units that do not decode, mark the package damaged in
+  the catalogue (`MarkDamaged`), which every loader then passes over, and
+  the host restarts the section's borrowers on a fill from the plain file.
+  A read the operating system failed proves nothing either way, and the
+  next fill proves the package again. The PyTorch provider's next fill waits for the engine's loan of the
+  section before it, never for its proof.
+- **Path readers.** A host whose engine reads a file by path calls
+  `ReadsByPath(D, path)`: the catalogue records the file as read by path
+  once, and the loader logs when it passes a package over.
+- **Regions.** `AdmittedRegion` opens an admitted entry of stored units
+  alone as a region of the package file: the handle refuses other writers
+  and deleters on Windows, the units must be the object's bytes in order,
+  and OA must hold its span record of D (`ErrUnrecorded` otherwise; an
+  encoded entry is `ErrEncoded`). The package file must lie on a local
+  volume, by its path and, on Windows, by its handle's final path through
+  any link or junction (`fileid.LocalPath`; `ErrNotLocal` otherwise): a
+  file on a network share can change from another machine under a loan
+  made with no hash. A host that lends a region calls `ProveRegion`: the
+  package is checked against its admission and its entry hashed whole from
+  disk after the loan, on the loader's one background-mode proof worker,
+  deferred on battery. A proven region is reported with `FillProven`, and
+  other bytes mark the package damaged and restart the region's borrowers,
+  as a section's proof does. It is the `file-fd` loan of a STORED entry
+  (macOS rulings A2). No engine OA launches takes it yet: the PyTorch
+  engine takes a model file's bytes at offset zero alone, so a STORED entry
+  is filled into a section as an encoded one is.
+- **Hosts.** The PyTorch provider fills each model file it lends as a
+  section from its admitted package when the store holds one, and serves a
+  file missing where it was placed from its package before the download
+  archive (abstraction-provider-pytorch PYTORCH-T12). A file missing where
+  it was placed whose section cannot be made is decoded again into its
+  plain file (`RestorePlain`, INF-MP16). The model host's engines read
+  files by path (MODELHOST-L1): their files are recorded when placed and
+  at each load (INF-MP16, "Recorded path readers"), and the memory binding
+  of a section it fills reports `Proven` beside its chunk digests
+  (abstraction-provider-modelbridge MODELBRIDGE-L19).
+
+## Model loans
+
+[`loan.thrift`](loan.thrift) owns `abstraction.storage/loan@1` (architect
+rulings 2026-11-23, A1 to A7). A loan lends a model, named by its storage
+manifest id, to an engine an engine provider is about to launch. The lender
+decides where the bytes come from; files, packages and sections stay
+lender-internal. Model residency (`oa:residency`, provider kit "Model
+residency", KIT-MR1..KIT-MR8) is the lender OA ships.
+
+- **[STO-N1] The lent object.** A `Loan` names one model by manifest id and
+  carries its entries by manifest role (`weights`, `projector`,
+  `weights.config`, `template`) as `Part`s. A part's `digest` is its
+  `sha256:` digest and `length` its size in bytes.
+- **[STO-N2] Deliveries.** A part is one of the STO-D5 kinds. A `mapping`
+  part names a read-only object by `handle` with its `backing`: a sealed
+  pagefile-backed `section` (Windows), a sealed `memfd` (Linux) or a
+  read-only `file` region; its bytes are `offset` to `offset + length`, and
+  `writable` is false. A `device` part names an exportable device-memory
+  handle of a stated `device` type. `bytes` and `promise` are declared and
+  refused until built.
+- **[STO-N3] Who borrows.** `Borrow` is gated by `abstraction.storage/borrow`
+  on resource `model:<manifest id>`. The runtime installs exact rules for
+  shipped engine providers, and `residencyd` asks Rights for the authenticated
+  borrower before lending. An exact Block reads `not_permitted` with the
+  Rights `RefusalDetail`. A foreign account reads `forbidden`. The lender
+  answers handles duplicated into the borrowing process. The borrower
+  passes them to the engine it launches
+  through supervision's handle list (FAC-P1). No application receives a
+  handle.
+- **[STO-N4] How an engine receives a loan.** The engine's model argument is
+  `oa-loan:<N>`, where `N` is an inherited read handle. The generated
+  receiver (`idl/LANGUAGE.md` DEF-A14) reads one encoded `Loan` of at most
+  `max_loan_bytes` (65,536) from it, closes it, decodes it, checks each
+  `mapping` part against its handle and maps it read-only. It answers each
+  role's bytes. Every refusal after the decode closes every handle the
+  document names, the lease included.
+- **[STO-N5] The lease.** `lease` is the engine's end of the loan's lease
+  pipe (provider kit KIT-MB4). The engine closing it, by release or exit,
+  ends the loan; `Return` ends it from the borrower's side. The lender keeps
+  the holding after a loan ends while memory allows (STO-D6).
+- **[STO-N6] Handles stay local.** `handle` and `lease` carry
+  `local="handle"`: values in one process on one machine, never sent to
+  another machine. A remote runtime runs its own lender.
+- **[STO-N7] Device parts.** A loan of a model held in device memory carries
+  for role `weights` one `mapping` part for the whole object and one or more
+  parts of the same role with `delivery` `device`, a `device` type and no
+  `backing`. Each device part names one exported allocation, which holds
+  bytes `offset` to `offset + length` of the role's object from its own byte
+  0, in the coordinates of that role's mapping part. Device parts of a role
+  ascend by `offset`, are disjoint and lie inside the mapping part's length;
+  gaps are allowed. A device part's `digest` is the `sha256:` of its own
+  bytes, as STO-N1 states for every part. `writable` follows architect
+  ruling 2026-11-24, 4c. A loan carries 1 to 128 parts. The generated
+  receiver refuses a device part that breaks this rule with `bad_value`
+  (`Part` annotation `device_span`, `idl/LANGUAGE.md` DEF-A14).
+- **[STO-N8] The borrower names its lease.** `Borrow`'s `resource_lease` is
+  the borrower's own `abstraction.resource` lease for the engine it is about
+  to launch, empty for none. Lease ids are listed in `Table`; the lender
+  confirms from a `Table` read that the lease's holder is the borrowing
+  program before it records the lease in a lease group (`AddBorrower`,
+  RES-L11; architect ruling 2026-11-24, 4a).
 
 ## Bounds
 
@@ -793,6 +1493,13 @@ collector runs daily and under that pressure; `tmp_max_retention` defaults
 `10d`; `logs_max_use` defaults 10% of the file system capped at 4G. Request
 input: 512 head bytes at publication, records of at most 64 KiB per digest,
 a sweep once a minute.
+
+Write guard (`STO-W14`, `STO-W15`): the runtime's floor is the smaller of
+1 GiB and 2% of the volume; the person's budget is read at most every five
+seconds; the record of who committed what holds at most 16384 objects, each
+attributed to at most eight programs, in at most 4 MiB. Operator usage lists
+at most 256 programs. Declared holds: at most 4096, released and expired
+ones kept 24 hours.
 
 ## Divergences
 
@@ -819,6 +1526,10 @@ a sweep once a minute.
   (`research/storage-classes/PRIOR-ART.md` §11). This collector never
   removes a `cache` object an open handle or live upload names; Android's
   guidance does not carry over.
+- **`Reserving.Reserve(digest)`.** The canonical-digest bound of 1..128
+  bytes holds in prose and in the provider's check, and `storage.thrift`
+  declares no length on it, since that needs a refusal renumbering this
+  frozen definition does not take.
 
 ## Content transfer (not built)
 
@@ -893,6 +1604,8 @@ by class, because a class declared at `Begin` would be an unverifiable
 claim. `InventorySource` is served by the sibling layer
 `abstraction-storage-over-local-stores`; see its own
 [CONTRACT.md](https://github.com/openabstractions/abstraction-storage-over-local-stores/blob/main/CONTRACT.md).
+
+Amended by `STO-W16` and `STO-I10` (2026-11-23).
 
 Locations: `layout` resolves, creates and checks every root, and the
 `config` module's Go machine reader applies its `STO-L4` check. The modules that still compute

@@ -13,10 +13,6 @@ import (
 type Resource = api.Resource
 type Client struct{ transport listen.FrameClient }
 
-func New(endpoint string) *Client {
-	return NewWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
-
 // NewWithTransport retains the caller's endpoint, server trust and waiting limits.
 func NewWithTransport(transport listen.FrameClient) *Client {
 	return &Client{transport.WithDefaults(5*time.Second, 1<<20)}
@@ -75,4 +71,36 @@ func (c *Client) Close(ctx context.Context, resource Resource) (api.CloseResult,
 		return api.CloseResult{}, e
 	}
 	return api.NewContentReaderClient(c.transport.WithContext(ctx)).Close(resource.Handle)
+}
+
+// Missing asks which of up to 256 canonical digests the store lacks. A digest
+// the caller may not read is reported missing (STO-R14). A service from
+// before Missing answers unknown_method, returned as the error.
+func (c *Client) Missing(ctx context.Context, digests []string) (api.MissingResult, error) {
+	if len(digests) < 1 || len(digests) > 256 {
+		return api.MissingResult{}, errors.New("storage: 1 to 256 digests required")
+	}
+	asked := make(map[string]bool, len(digests))
+	for _, digest := range digests {
+		if !contentdigest.Valid(digest) {
+			return api.MissingResult{}, errors.New("storage: canonical SHA256 digest required")
+		}
+		asked[digest] = true
+	}
+	if e := ctx.Err(); e != nil {
+		return api.MissingResult{}, e
+	}
+	r, e := api.NewContentReaderClient(c.transport.WithContext(ctx)).Missing(digests)
+	if e != nil {
+		return api.MissingResult{}, e
+	}
+	if r.Outcome != api.MissingOutcomeAnswered && len(r.Missing) != 0 {
+		return api.MissingResult{}, errors.New("storage: inconsistent missing result")
+	}
+	for _, digest := range r.Missing {
+		if !asked[digest] {
+			return api.MissingResult{}, errors.New("storage: inconsistent missing result")
+		}
+	}
+	return r, nil
 }

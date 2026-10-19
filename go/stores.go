@@ -1,6 +1,9 @@
 package storage
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
 
 // Stores searches several in order, which is the whole point of having an
 // interface rather than one store.
@@ -90,6 +93,62 @@ func (s *Stores) Place(digest string, size int64) (Ref, error) {
 	return Ref{}, last
 }
 
+// Reserve uses the first store that offers Reserving and will take the bytes.
+func (s *Stores) Reserve(digest string, size int64) (Ref, error) {
+	var last error
+	for _, x := range s.all {
+		reserving, ok := x.(Reserving)
+		if !ok {
+			continue
+		}
+		r, err := reserving.Reserve(digest, size)
+		if err == nil {
+			return r, nil
+		}
+		last = err
+	}
+	if last == nil {
+		last = fmt.Errorf("%w: no store offers a reservation of its own", ErrReadOnly)
+	}
+	return Ref{}, last
+}
+
+// Reserves reports whether any store offers Reserving.
+func (s *Stores) Reserves() bool {
+	for _, x := range s.all {
+		if _, ok := x.(Reserving); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// DiscardStopped asks each store that recovers stopped writers to remove
+// their reservations of digest.
+func (s *Stores) DiscardStopped(digest string) error {
+	var err error
+	for _, x := range s.all {
+		if d, ok := x.(interface{ DiscardStopped(string) error }); ok {
+			err = errors.Join(err, d.DiscardStopped(digest))
+		}
+	}
+	return err
+}
+
+// Discard routes to the store that reserved it.
+func (s *Stores) Discard(r Ref) error {
+	for _, x := range s.all {
+		if x.Name() != r.Store {
+			continue
+		}
+		if reserving, ok := x.(Reserving); ok {
+			return reserving.Discard(r)
+		}
+		return fmt.Errorf("%w: %s gives no reservation of its own", ErrReadOnly, r.Store)
+	}
+	return fmt.Errorf("%w: no store named %q", ErrNotFound, r.Store)
+}
+
 // Path resolves a ref through whichever store produced it, so a caller holding
 // refs from several stores does not have to keep track of which is which.
 func (s *Stores) Path(r Ref) string {
@@ -119,12 +178,14 @@ func (s *Stores) Commit(r Ref) error {
 }
 
 var (
-	_ Store    = (*Stores)(nil)
-	_ Local    = (*Stores)(nil)
-	_ Writable = (*Stores)(nil)
-	_ Store    = (*ContentStore)(nil)
-	_ Local    = (*ContentStore)(nil)
-	_ Writable = (*ContentStore)(nil)
-	_ Store    = (*ForeignStore)(nil)
-	_ Local    = (*ForeignStore)(nil)
+	_ Store     = (*Stores)(nil)
+	_ Local     = (*Stores)(nil)
+	_ Writable  = (*Stores)(nil)
+	_ Reserving = (*Stores)(nil)
+	_ Store     = (*ContentStore)(nil)
+	_ Local     = (*ContentStore)(nil)
+	_ Writable  = (*ContentStore)(nil)
+	_ Reserving = (*ContentStore)(nil)
+	_ Store     = (*ForeignStore)(nil)
+	_ Local     = (*ForeignStore)(nil)
 )

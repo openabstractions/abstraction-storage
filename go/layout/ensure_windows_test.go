@@ -4,11 +4,14 @@ package layout
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"testing"
 
+	"github.com/openabstractions/abstraction-identity/fileid"
 	"golang.org/x/sys/windows"
 )
 
@@ -29,6 +32,81 @@ func TestEnsureRefusesAJunction(t *testing.T) {
 	}
 	if err := CheckPrivateStatePath(context.Background(), link, []string{target}); err == nil {
 		t.Fatal("linked account-state alias admitted")
+	}
+	f := openInspectionFixture(t, link, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS)
+	e, err := InspectHandle(f)
+	if err != nil || e.Path != link || !e.Exists || !e.Link || !e.Dir || e.Private {
+		t.Fatalf("held junction entry %+v, %v", e, err)
+	}
+}
+
+func openInspectionFixture(t *testing.T, path string, flags uint32) *os.File {
+	t.Helper()
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := windows.CreateFile(name, windows.READ_CONTROL|windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE,
+		nil, windows.OPEN_EXISTING, flags, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(h), path)
+	t.Cleanup(func() {
+		if err := f.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	return f
+}
+
+func TestInspectHandleUsesTheOriginalWindowsEntry(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	me := user.User.Sid.String()
+	owner := "D:P(A;;FA;;;" + me + ")"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "journal.json")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The owner can inspect the ACL without opening the journal's data.
+	setDACL(t, path, "D:P(D;;0x1;;;"+me+")(A;;FA;;;"+me+")(A;;FR;;;BU)")
+	if _, err := os.ReadFile(path); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("fixture did not deny data access: %v", err)
+	}
+	parent, err := fileid.Open(t.Context(), fileid.Self, dir, fileid.Options{Links: fileid.RefuseLinks})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	retained, err := parent.Beneath(filepath.Base(path), fileid.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer retained.Close()
+	f := retained.File()
+	original := checkInspectionParity(t, f)
+	if !hasOther(original.Readers) || hasOther(original.Writers) {
+		t.Fatalf("read-only group entry %+v", original)
+	}
+	if err := os.Rename(path, filepath.Join(dir, "retained.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, path, owner+"(A;;0x2;;;BU)")
+	replacement := checkInspectionParity(t, openInspectionFixture(t, path, 0))
+	if !hasOther(replacement.Writers) {
+		t.Fatalf("replacement with a group writer %+v", replacement)
+	}
+	held, err := InspectHandle(f)
+	if err != nil || !reflect.DeepEqual(held, original) {
+		t.Fatalf("after renaming, held entry %+v, %v, want %+v", held, err, original)
 	}
 }
 
@@ -68,6 +146,28 @@ func TestEnsureTightensAndRefusesByTheDACL(t *testing.T) {
 				t.Fatalf("after tightening others still read: %+v", e)
 			}
 		})
+	}
+}
+
+// [STO-L9] A folder whose DACL grants OWNER RIGHTS, as Python's owner-only
+// mkdir writes it, is this account's own: OWNER RIGHTS writes as the owner.
+func TestEnsureReadsOwnerRightsAsTheOwner(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "S")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	setDACL(t, root, "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)")
+	if err := Ensure(root, root); err != nil {
+		t.Fatalf("an owner-rights folder of this account is refused: %v", err)
+	}
+	e, err := inspect(root, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range e.Writers {
+		if w == Other {
+			t.Fatalf("OWNER RIGHTS read as another account: %+v", e)
+		}
 	}
 }
 

@@ -20,10 +20,6 @@ type Store = api.Store
 // subject to the service's inventory.read gate and its per-digest read policy.
 type Inventory struct{ transport listen.FrameClient }
 
-func NewInventory(endpoint string) *Inventory {
-	return NewInventoryWithTransport(listen.FrameClient{Endpoint: endpoint})
-}
-
 // NewInventoryWithTransport retains the caller's endpoint, server trust and
 // waiting limits.
 func NewInventoryWithTransport(transport listen.FrameClient) *Inventory {

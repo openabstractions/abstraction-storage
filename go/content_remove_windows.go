@@ -23,7 +23,7 @@ func removeExact(ctx context.Context, dir *os.File, leaf, rename string, expecte
 	}
 	var held windows.Handle
 	var status windows.IO_STATUS_BLOCK
-	err = windows.NtCreateFile(&held, windows.DELETE|windows.FILE_READ_DATA|windows.FILE_READ_ATTRIBUTES|windows.SYNCHRONIZE,
+	err = windows.NtCreateFile(&held, windows.DELETE|windows.FILE_READ_DATA|windows.FILE_READ_ATTRIBUTES|windows.FILE_WRITE_ATTRIBUTES|windows.SYNCHRONIZE,
 		&attrs, &status, nil, 0, 0, windows.FILE_OPEN,
 		windows.FILE_NON_DIRECTORY_FILE|windows.FILE_OPEN_REPARSE_POINT|windows.FILE_SYNCHRONOUS_IO_NONALERT, 0, 0)
 	if err != nil {
@@ -49,9 +49,6 @@ func removeExact(ctx context.Context, dir *os.File, leaf, rename string, expecte
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if info.FileAttributes&windows.FILE_ATTRIBUTE_READONLY != 0 {
-		return ErrRemovalNeedsAdministrator
-	}
 	if !deleteOnClose {
 		return nil
 	}
@@ -63,12 +60,39 @@ func removeExact(ctx context.Context, dir *os.File, leaf, rename string, expecte
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	// Commit marks every blob read-only. The mark comes off under the held
+	// exclusive handle and goes back if the removal does not happen.
+	if sealed := info.FileAttributes; sealed&windows.FILE_ATTRIBUTE_READONLY != 0 {
+		if err := setFileAttributes(held, sealed&^windows.FILE_ATTRIBUTE_READONLY); err != nil {
+			return removalNativeError(err)
+		}
+		defer func() {
+			if failure != nil {
+				_ = setFileAttributes(held, sealed)
+			}
+		}()
+	}
 	if rename != "" {
 		return removalNativeError(renameRemoval(held, windows.Handle(dir.Fd()), rename))
 	}
 	// Request delete-on-close only after verifying the exact exclusive handle.
 	remove := byte(1)
 	return removalNativeError(windows.NtSetInformationFile(held, &status, &remove, 1, windows.FileDispositionInformation))
+}
+
+// setFileAttributes changes only the attributes of an open file. Zero times
+// leave every timestamp, and the removal proof's modification time, as it is.
+func setFileAttributes(file windows.Handle, attributes uint32) error {
+	if attributes == 0 {
+		attributes = windows.FILE_ATTRIBUTE_NORMAL
+	}
+	var basic struct {
+		creation, access, write, change int64
+		attributes                      uint32
+		_                               uint32
+	}
+	basic.attributes = attributes
+	return windows.SetFileInformationByHandle(file, windows.FileBasicInfo, (*byte)(unsafe.Pointer(&basic)), uint32(unsafe.Sizeof(basic)))
 }
 
 func flushRemovalDirectory(dir *os.File) error {

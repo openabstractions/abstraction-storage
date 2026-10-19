@@ -78,6 +78,10 @@ func TestArchiveWriterReceiptSurvivesIdleAndProvesPublishedFile(t *testing.T) {
 	}
 	ref, _ := store.Find(digest)
 	blob := store.Path(ref)
+	// A writer that clears the store's read-only mark changes the bytes.
+	if err := os.Chmod(blob, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(blob, []byte("xyz"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -416,6 +420,13 @@ func TestStorageRemovalFramedNativeHoldSurvivesReload(t *testing.T) {
 	}, Observed: func(context.Context, *identity.Peer, string, string) error { return errors.New("no confirmation") },
 		WithoutLease: func(_ context.Context, _ string, effect func() error) error { return effect() },
 		Records:      casapi.BoundedFileStore{MaxBytes: MaxRecordFileBytes}, RecordPath: filepath.Join(t.TempDir(), "holds.json"), Grace: 10 * time.Millisecond}
+	// The removal clock moves only when the test passes a grace, so two
+	// observations lie exactly one grace apart however long the calls between
+	// them take.
+	start := time.Now()
+	var elapsed atomic.Int64
+	clock := func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
+	passGrace := func() { elapsed.Add(int64(opts.Grace)) }
 	run := func(f func(listen.FrameClient)) {
 		t.Helper()
 		endpoint := listen.Endpoint(fmt.Sprintf("storage-removal-%d-%d", os.Getpid(), removalEndpointSequence.Add(1)))
@@ -427,6 +438,7 @@ func TestStorageRemovalFramedNativeHoldSurvivesReload(t *testing.T) {
 			_ = h.Close()
 			t.Fatal(err)
 		}
+		h.removals.now = clock
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
 		go func() { done <- h.Serve(ctx) }()
@@ -468,7 +480,7 @@ func TestStorageRemovalFramedNativeHoldSurvivesReload(t *testing.T) {
 		if err != nil || before.Outcome != api.SourcePageOutcomeUnavailable {
 			t.Fatalf("first verification: %+v %v", before, err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		passGrace()
 		ready, err := inventory.Verify(digestA)
 		if err != nil || ready.Outcome != api.SourcePageOutcomePage || len(ready.Objects) != 1 {
 			t.Fatalf("second verification: %+v %v", ready, err)
@@ -491,9 +503,8 @@ func TestStorageRemovalFramedNativeHoldSurvivesReload(t *testing.T) {
 		}()
 		select {
 		case <-entered:
-		case <-time.After(time.Second):
-			close(proceed)
-			t.Fatal("Remove never started its final Verify")
+		case outcome := <-waiting:
+			t.Fatalf("Remove answered %s without its final Verify", outcome)
 		}
 		holds := api.NewHoldsClient(bound)
 		racing, err := holds.Hold("racing-hold-request", digestA, "pinned", api.LifetimeUntilReleased, 0)
@@ -514,7 +525,7 @@ func TestStorageRemovalFramedNativeHoldSurvivesReload(t *testing.T) {
 		if initial, err := inventory.Verify(digestA); err != nil || initial.Outcome != api.SourcePageOutcomeUnavailable {
 			t.Fatalf("invalidated proof survived hold change: %+v %v", initial, err)
 		}
-		time.Sleep(20 * time.Millisecond)
+		passGrace()
 		out, err := remove.Remove(digestA)
 		if err != nil || out.Outcome != api.RemoveOutcomeRemoved {
 			t.Fatalf("remove: %+v %v", out, err)

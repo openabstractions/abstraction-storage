@@ -60,6 +60,23 @@ func inspect(p string, machine bool) (Entry, error) {
 // Callers retaining authority also retain and revalidate its native identity.
 func Inspect(path string) (Entry, error) { return inspect(path, false) }
 
+// InspectHandle reads the ownership, access and directory privacy of the
+// object f holds, by the rules Inspect uses, without changing it. A reparse
+// point that f holds reads as a link.
+func InspectHandle(f *os.File) (Entry, error) {
+	if f == nil {
+		return Entry{}, os.ErrInvalid
+	}
+	return readHandleEntry(f)
+}
+
+func inspectHeldDirectoryPrivacy(e Entry, f *os.File) Entry {
+	if e.Exists && e.Dir && !e.Link {
+		e.Private = privatedir.CheckHeldDir(f) == nil
+	}
+	return e
+}
+
 func ensureOne(p string) error {
 	e, err := inspect(p, false)
 	if err != nil {

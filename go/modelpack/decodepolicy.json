@@ -1,0 +1,8 @@
+{
+  "default": {
+    "device_on_battery": true,
+    "device_when_cores_busy": 0.5,
+    "load_window_ms": 100,
+    "load_reading_max_age_ms": 2000
+  }
+}

@@ -1,0 +1,200 @@
+{
+  "methods": [
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-reader@1",
+      "idempotency_key": "",
+      "method": "Open",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-reader@1",
+      "idempotency_key": "",
+      "method": "Read",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-reader@1",
+      "idempotency_key": "",
+      "method": "Close",
+      "trait": "idempotent"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-reader@1",
+      "idempotency_key": "",
+      "method": "Missing",
+      "trait": "readonly"
+    },
+    {
+      "class": "submit",
+      "contract": "abstraction.storage/content-writer@1",
+      "idempotency_key": "request",
+      "method": "Begin",
+      "trait": "keyed"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-writer@1",
+      "idempotency_key": "",
+      "method": "Append",
+      "trait": ""
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-writer@1",
+      "idempotency_key": "",
+      "method": "Commit",
+      "trait": ""
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-writer@1",
+      "idempotency_key": "",
+      "method": "Abort",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-writer@1",
+      "idempotency_key": "",
+      "method": "Usage",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-changes@1",
+      "idempotency_key": "",
+      "method": "Observe",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-changes@1",
+      "idempotency_key": "",
+      "method": "List",
+      "trait": "readonly"
+    },
+    {
+      "class": "submit",
+      "contract": "abstraction.storage/holds@1",
+      "idempotency_key": "request",
+      "method": "Hold",
+      "trait": "keyed"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/holds@1",
+      "idempotency_key": "",
+      "method": "Release",
+      "trait": "idempotent"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/holds@1",
+      "idempotency_key": "",
+      "method": "Renew",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/manifests@1",
+      "idempotency_key": "",
+      "method": "Describe",
+      "trait": "readonly"
+    },
+    {
+      "class": "submit",
+      "contract": "abstraction.storage/manifests@1",
+      "idempotency_key": "request",
+      "method": "Publish",
+      "trait": "keyed"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "List",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "ListStore",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "Holders",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "Unheld",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "Find",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/content-remover@1",
+      "idempotency_key": "",
+      "method": "Remove",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/content-remover@1",
+      "idempotency_key": "",
+      "method": "Usage",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Describe",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Snapshot",
+      "trait": ""
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Observe",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Verify",
+      "trait": ""
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Remove",
+      "trait": ""
+    }
+  ]
+}

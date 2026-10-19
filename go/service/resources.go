@@ -54,25 +54,30 @@ type registry struct {
 	pendingDigest map[string]int
 	closed        bool
 	now           func() time.Time
+	expiry        *expiry
 }
 
 func newRegistry(store storage.Store, policy Policy) *registry {
 	return &registry{store: store, policy: policy, resources: map[string]*resource{}, pending: map[string]int{}, pendingDigest: map[string]int{}, now: time.Now}
 }
-func (r *registry) sweep() {
+func (r *registry) sweep() soonest {
 	r.mu.Lock()
 	var expired []*resource
+	var next soonest
 	now := r.now()
 	for h, v := range r.resources {
 		if !now.Before(v.expires) {
 			delete(r.resources, h)
 			expired = append(expired, v)
+		} else {
+			next.add(v.expires.Sub(now))
 		}
 	}
 	r.mu.Unlock()
 	for _, v := range expired {
 		v.close()
 	}
+	return next
 }
 func (r *registry) close() {
 	r.mu.Lock()
@@ -213,6 +218,7 @@ func (c receiver) Open(digest string) (api.OpenResult, error) {
 		return result(api.OpenOutcomeUnavailable)
 	}
 	r.resources[handle] = &resource{file: f, initial: info, stamp: stamp, digest: digest, scope: c.scope, expires: r.now().Add(IdleLifetime)}
+	r.expiry.note(IdleLifetime)
 	keep = true
 	return api.OpenResult{Outcome: api.OpenOutcomeOpened, Resource: &api.Resource{Handle: handle, Digest: digest, Size: info.Size(), Verification: api.VerificationUnverified}}, nil
 }
@@ -253,6 +259,7 @@ func (c receiver) Read(handle string, offset, maxBytes int64) (api.ReadResult, e
 	}
 	v.expires = r.now().Add(IdleLifetime)
 	r.mu.Unlock()
+	r.expiry.note(IdleLifetime)
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if v.file == nil {

@@ -1,13 +1,11 @@
 package client
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
 
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 )
@@ -80,27 +78,4 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 			return "", nil
 		}
 	}
-}
-
-// WriteBytes stores data under its own SHA-256 digest; see Write.
-func (w *Writer) WriteBytes(ctx context.Context, request string, data []byte) (Stored, error) {
-	sum := sha256.Sum256(data)
-	return w.Write(ctx, request, "sha256:"+hex.EncodeToString(sum[:]), bytes.NewReader(data), int64(len(data)))
-}
-
-// WriteFile stores the file at path under its SHA-256 digest, hashing it once
-// and then streaming it in bounded appends; see Write. The file must not
-// change while it is written; the service refuses bytes that do not match.
-func (w *Writer) WriteFile(ctx context.Context, request, path string) (Stored, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return Stored{}, err
-	}
-	defer f.Close()
-	hash := sha256.New()
-	size, err := io.Copy(hash, f)
-	if err != nil {
-		return Stored{}, err
-	}
-	return w.Write(ctx, request, "sha256:"+hex.EncodeToString(hash.Sum(nil)), f, size)
 }

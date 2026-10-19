@@ -11,14 +11,21 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	storage "github.com/openabstractions/abstraction-storage/go"
+	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	client "github.com/openabstractions/abstraction-storage/go/client"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+var _ interface {
+	WriteBytes(context.Context, string, []byte) (client.Stored, error)
+	WriteFile(context.Context, string, string) (client.Stored, error)
+} = (*client.Writer)(nil)
 
 // The Go helpers write a file and bytes under their own digests and read them
 // back verified through the framed reader and writer services.
@@ -36,9 +43,13 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var deniedStage atomic.Int32
 	allow := func(ctx context.Context, p *identity.Peer, _ string) error {
 		if p == nil {
 			return errors.New("denied")
+		}
+		if call, ok := WriteCallFrom(ctx); ok && int32(call.Stage) == deniedStage.Load() {
+			return errors.New("denied stage")
 		}
 		return ctx.Err()
 	}
@@ -59,7 +70,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 		h.Close()
 		<-done
 	}()
-	reader, writer := client.New(endpoint), client.NewWriter(endpoint)
+	reader, writer := client.NewWithTransport(listen.FrameClient{Endpoint: endpoint}), client.NewWriter(endpoint)
 	request := func() string {
 		id, err := client.NewRequestID()
 		if err != nil {
@@ -75,7 +86,17 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	}
 	sum := sha256.Sum256(body)
 	digest := "sha256:" + hex.EncodeToString(sum[:])
-	stored, err := writer.WriteFile(ctx, request(), path)
+	fileRequest := request()
+	begun, err := writer.Begin(ctx, fileRequest, digest, int64(len(body)))
+	if err != nil || begun.Outcome != api.BeginOutcomeStarted || begun.Upload == nil {
+		t.Fatal(begun, err)
+	}
+	first := body[:client.MaxAppendBytes]
+	appended, err := writer.Append(ctx, *begun.Upload, 0, first)
+	if err != nil || appended.Outcome != api.AppendOutcomeAccepted || appended.Received != int64(len(first)) {
+		t.Fatal(appended, err)
+	}
+	stored, err := writer.WriteFile(ctx, fileRequest, path)
 	if err != nil || stored.Digest != digest || stored.Size != int64(len(body)) {
 		t.Fatal(stored, err)
 	}
@@ -86,8 +107,9 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	}
 
 	small := []byte("written from memory")
+	smallSum := sha256.Sum256(small)
 	stored, err = writer.WriteBytes(ctx, request(), small)
-	if err != nil || stored.Size != int64(len(small)) {
+	if err != nil || stored.Digest != "sha256:"+hex.EncodeToString(smallSum[:]) || stored.Size != int64(len(small)) {
 		t.Fatal(stored, err)
 	}
 	got.Reset()
@@ -96,6 +118,32 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	}
 
 	var outcome *client.OutcomeError
+	deniedStage.Store(int32(WriteBegin))
+	if _, err := writer.WriteBytes(ctx, request(), body); !errors.As(err, &outcome) || outcome.Operation != "begin" || outcome.Outcome != "forbidden" {
+		t.Fatalf("denied Begin on an existing digest: %v", err)
+	}
+	for _, denied := range []struct {
+		stage     WriteStage
+		operation string
+	}{
+		{WriteAppend, "append"},
+		{WriteCommit, "commit"},
+		{WritePublish, "commit"},
+	} {
+		contents := []byte(fmt.Sprintf("denied write at stage %d", denied.stage))
+		if err := os.WriteFile(path, contents, 0600); err != nil {
+			t.Fatal(err)
+		}
+		deniedStage.Store(int32(denied.stage))
+		if _, err := writer.WriteFile(ctx, request(), path); !errors.As(err, &outcome) || outcome.Operation != denied.operation || outcome.Outcome != "forbidden" {
+			t.Fatalf("denied stage %d: %v", denied.stage, err)
+		}
+		if _, ok := store.Find(named(contents)); ok {
+			t.Fatalf("denied stage %d published a blob", denied.stage)
+		}
+	}
+	deniedStage.Store(0)
+
 	if _, err := reader.ReadVerified(ctx, "sha256:"+strings.Repeat("0", 64), &got); !errors.As(err, &outcome) || outcome.Outcome != "not_found" {
 		t.Fatalf("missing digest: %v", err)
 	}

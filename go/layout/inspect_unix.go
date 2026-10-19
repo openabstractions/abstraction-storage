@@ -26,6 +26,23 @@ func readEntry(p string, machine bool) (Entry, error) {
 	if err != nil {
 		return e, err
 	}
+	return classify(e, info)
+}
+
+func readHandleEntry(f *os.File) (Entry, error) {
+	e := Entry{Path: f.Name()}
+	info, err := f.Stat()
+	if err != nil {
+		return e, err
+	}
+	e, err = classify(e, info)
+	if err != nil {
+		return e, err
+	}
+	return inspectHeldDirectoryPrivacy(e, f), nil
+}
+
+func classify(e Entry, info fs.FileInfo) (Entry, error) {
 	e.Exists = true
 	e.Link = info.Mode()&fs.ModeSymlink != 0
 	e.Dir = info.IsDir()

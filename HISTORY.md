@@ -3,6 +3,24 @@
 Design records for [`CONTRACT.md`](CONTRACT.md), kept out of the rule pages
 per `research/vocabulary/DECISION.md` S7.
 
+## 2026-11-27: one writer per reservation
+
+STO-W17 and STO-W18 are new paragraphs, and `storage.thrift` gains the
+optional direct-provider service `Reserving`
+(`abstraction.storage/reserving@1`); the existing `Store`, `Local` and
+`Writable` services, STO-W3 and STO-W9 keep their prose (architect ruling
+2026-11-27, STORAGE-RESERVATION-ONE-WRITER). The wire change is additive: a
+new service under a new wire name, generated with `--no-ipc` like its
+siblings. The ruling's text names the sections STO-W12 and STO-W13; those
+ids already held the request-input rules, so the sections take the next
+free ids. `Place` handed every writer of one digest the same reservation,
+and one writer's truncation or cleanup destroyed another's bytes. OA's own
+writers, the content writer and the runtime's content store, now reserve.
+The writer keeps no reservation locator in its records, so an earlier
+version still reads them after a downgrade. At startup the writer asks the
+store to remove the stopped reservations of each unfinished upload's
+digest.
+
 ## 2026-11-22: ask before writing input
 
 STO-W13 is a new paragraph; the contract's existing prose and the

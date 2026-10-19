@@ -5,6 +5,7 @@
 /** The frame transport a generated client calls: a facade binding or a connector's transport. */
 interface FrameTransport {
   exchangeFrame(frame: Uint8Array): Promise<Uint8Array>;
+  exchangeFrameTimed?(frame: Uint8Array, timedHead: Uint8Array, timedTail: Uint8Array): Promise<Uint8Array>;
   writeFrame(frame: Uint8Array): Promise<void>;
 }
 
@@ -26,6 +27,15 @@ export declare const AppendOutcome: Readonly<{ Accepted: "accepted"; Gap: "gap";
 export interface AppendResult {
   outcome: AppendOutcome;
   received: bigint;
+}
+
+// One program's share of the store: bytes and count measure the present objects
+// it committed or names with an active declared hold, each counted once for
+// that program. An object two programs share counts for both.
+export interface ApplicationUsage {
+  holder: Holder;
+  bytes: bigint;
+  count: bigint;
 }
 
 export type Attestation = (typeof Attestation)[keyof typeof Attestation];
@@ -133,6 +143,8 @@ export declare class ContentReaderClient {
   read(handle: string, offset: bigint, maxBytes: bigint): Promise<ReadResult>;
   /** Release own scoped resource even after content authorization revocation. Provider shutdown closes all owned resources. */
   close(handle: string): Promise<CloseResult>;
+  /** Which of up to 256 canonical digests the store lacks. Each digest is decided under the read policy Open uses, before any lookup; a digest the caller may not read is reported missing, so the answer reveals nothing the caller cannot read. forbidden when the caller may read none of them; unavailable when a decision cannot be made; invalid when a digest is not canonical. Opens no resource and takes no resource slot. An earlier content-reader@1 returns unknown_method. */
+  missing(digests: string[]): Promise<MissingResult>;
 }
 
 export declare const ContentReaderService: Readonly<{ wireName: "abstraction.storage/content-reader@1"; Client: typeof ContentReaderClient }>;
@@ -141,6 +153,8 @@ export declare class ContentRemoverClient {
   constructor(transport: FrameTransport);
   /** Remove an unheld manifest or object from a Removable store, journaled as removed. Gated by abstraction.storage/content.remove on resource store:<name>. A target only observed holds ever named is removable after a recorded asks answer. A target in a store whose source does not list remove among its capabilities is unsupported. */
   remove(target: string): Promise<RemoveResult>;
+  /** Per-program usage of the service's own store, under the operator admission that lists removal candidates (STO-W16). Reading usage removes nothing and asks nothing. An earlier content-remover@1 returns unknown_method. */
+  usage(): Promise<StoreUsageResult>;
 }
 
 export declare const ContentRemoverService: Readonly<{ wireName: "abstraction.storage/content-remover@1"; Client: typeof ContentRemoverClient }>;
@@ -156,6 +170,8 @@ export declare class ContentWriterClient {
   commit(handle: string): Promise<CommitResult>;
   /** Discard own staged upload and its request record, including after write authorization revocation. */
   abort(handle: string): Promise<AbortResult>;
+  /** The bound calling program's own room: the volume's free bytes and floor, its used bytes and its budget. A Begin refused exhausted for space or budget is explained here (STO-W14, STO-W15). An earlier content-writer@1 returns unknown_method. */
+  usage(): Promise<WriterUsageResult>;
 }
 
 export declare const ContentWriterService: Readonly<{ wireName: "abstraction.storage/content-writer@1"; Client: typeof ContentWriterClient }>;
@@ -335,12 +351,15 @@ export interface JsonRecords {
   Chunk: Chunk;
   ReadResult: ReadResult;
   CloseResult: CloseResult;
+  MissingResult: MissingResult;
   Upload: Upload;
   Stored: Stored;
   BeginResult: BeginResult;
   AppendResult: AppendResult;
   CommitResult: CommitResult;
   AbortResult: AbortResult;
+  WriterUsage: WriterUsage;
+  WriterUsageResult: WriterUsageResult;
   Change: Change;
   ChangePage: ChangePage;
   ListedObject: ListedObject;
@@ -364,6 +383,9 @@ export interface JsonRecords {
   ObjectHolders: ObjectHolders;
   InventoryPage: InventoryPage;
   RemoveResult: RemoveResult;
+  ApplicationUsage: ApplicationUsage;
+  StoreUsage: StoreUsage;
+  StoreUsageResult: StoreUsageResult;
   SourceDescription: SourceDescription;
   SourceChange: SourceChange;
   SourcePage: SourcePage;
@@ -435,6 +457,17 @@ export declare class ManifestsClient {
 
 export declare const ManifestsService: Readonly<{ wireName: "abstraction.storage/manifests@1"; Client: typeof ManifestsClient }>;
 
+export type MissingOutcome = (typeof MissingOutcome)[keyof typeof MissingOutcome];
+export declare const MissingOutcome: Readonly<{ Answered: "answered"; Forbidden: "forbidden"; Invalid: "invalid"; Unavailable: "unavailable" }>;
+
+// missing lists, in the order asked with repeats removed, every asked digest
+// the store lacks and every asked digest the caller may not read; it is empty
+// for every outcome except answered.
+export interface MissingResult {
+  outcome: MissingOutcome;
+  missing: string[];
+}
+
 // [Name](https://openabstractions.github.io/reference.html#concept-storage.manifest-name):
 // A name a program uses for this manifest, in that program's own vocabulary.
 // scheme is an open catalogue; seeds ollama, hf, lmstudio, comfyui, flm, jan,
@@ -503,7 +536,7 @@ export interface ReadResult {
 
 export declare class Refusal extends Error {
   constructor(word: string, offset: number);
-  word: "malformed" | "bad_string" | "number_spelling" | "wrong_type" | "bad_timestamp" | "depth_exceeded" | "duplicate_key" | "duplicate_field" | "unknown_field" | "missing_field" | "bad_binary" | "bad_enum" | "trailing_bytes";
+  word: "malformed" | "bad_string" | "number_spelling" | "wrong_type" | "bad_timestamp" | "depth_exceeded" | "duplicate_key" | "duplicate_field" | "unknown_field" | "missing_field" | "bad_binary" | "bad_enum" | "bad_value" | "trailing_bytes";
   offset: number;
 }
 
@@ -551,7 +584,7 @@ export declare class ServiceError extends Error {
 }
 
 export type ServiceErrorCode = (typeof ServiceErrorCode)[keyof typeof ServiceErrorCode];
-export declare const ServiceErrorCode: Readonly<{ HandlerError: "handler_error"; InvalidResult: "invalid_result"; UnknownVersion: "unknown_version"; UnknownService: "unknown_service"; UnknownMethod: "unknown_method"; WrongMode: "wrong_mode"; CallerUnavailable: "caller_unavailable"; IdentityRequired: "identity_required" }>;
+export declare const ServiceErrorCode: Readonly<{ HandlerError: "handler_error"; InvalidResult: "invalid_result"; UnknownVersion: "unknown_version"; UnknownService: "unknown_service"; UnknownMethod: "unknown_method"; WrongMode: "wrong_mode"; Internal: "internal"; CallerUnavailable: "caller_unavailable"; IdentityRequired: "identity_required" }>;
 
 // target is a manifest id, an object locator or a store name. hold present
 // exactly for held and released; store present exactly for store_changed.
@@ -634,6 +667,26 @@ export interface StoreError {
 export type StoreErrorKind = (typeof StoreErrorKind)[keyof typeof StoreErrorKind];
 export declare const StoreErrorKind: Readonly<{ Other: "other"; MalformedIndex: "malformed_index"; UnreadableIndex: "unreadable_index"; UnreadableTree: "unreadable_tree"; UnreadableConfiguration: "unreadable_configuration" }>;
 
+// free and floor as WriterUsage. applications lists at most 256 programs,
+// largest first. unattributed is the bytes of present objects no program
+// committed or holds. budget is the person's per-app budget, absent when off.
+export interface StoreUsage {
+  free: bigint;
+  floor: bigint;
+  applications: ApplicationUsage[];
+  unattributed: bigint;
+  budget: bigint | undefined;
+}
+
+export type StoreUsageOutcome = (typeof StoreUsageOutcome)[keyof typeof StoreUsageOutcome];
+export declare const StoreUsageOutcome: Readonly<{ Available: "available"; Forbidden: "forbidden"; Invalid: "invalid"; Unavailable: "unavailable" }>;
+
+// usage present exactly for available.
+export interface StoreUsageResult {
+  outcome: StoreUsageOutcome;
+  usage: StoreUsage | null;
+}
+
 // hashed: the service hashed every byte it accepted into staging, the hash
 // equals digest, and the provider committed that staged object. named: an
 // existing provider naming match was found without hashing; size zero means
@@ -657,11 +710,36 @@ export interface Upload {
 export type Verification = (typeof Verification)[keyof typeof Verification];
 export declare const Verification: Readonly<{ Unverified: "unverified" }>;
 
+// free is the bytes the store's volume has free now, less the declared bytes
+// live uploads still need. floor is the free space Begin keeps on that volume
+// (STO-W14). used is the bytes of present objects the calling program committed
+// or names with an active declared hold, each object counted once (STO-W15).
+// budget is present exactly when the person set a per-app budget; it then
+// bounds used, the remaining bytes of the program's live uploads and a new
+// declared size.
+export interface WriterUsage {
+  free: bigint;
+  floor: bigint;
+  used: bigint;
+  budget: bigint | undefined;
+}
+
+export type WriterUsageOutcome = (typeof WriterUsageOutcome)[keyof typeof WriterUsageOutcome];
+export declare const WriterUsageOutcome: Readonly<{ Available: "available"; Forbidden: "forbidden"; Invalid: "invalid"; Unavailable: "unavailable" }>;
+
+// usage present exactly for available.
+export interface WriterUsageResult {
+  outcome: WriterUsageOutcome;
+  usage: WriterUsage | null;
+}
+
 export declare function decode(data: Uint8Array): OpenResult;
 
 export declare function decodeAbortResult(data: Uint8Array): AbortResult;
 
 export declare function decodeAppendResult(data: Uint8Array): AppendResult;
+
+export declare function decodeApplicationUsage(data: Uint8Array): ApplicationUsage;
 
 export declare function decodeBasis(data: Uint8Array): Basis;
 
@@ -699,6 +777,8 @@ export declare function decodeManifest(data: Uint8Array): Manifest;
 
 export declare function decodeManifestHolders(data: Uint8Array): ManifestHolders;
 
+export declare function decodeMissingResult(data: Uint8Array): MissingResult;
+
 export declare function decodeName(data: Uint8Array): Name;
 
 export declare function decodeObject(data: Uint8Array): Object;
@@ -729,15 +809,25 @@ export declare function decodeStore(data: Uint8Array): Store;
 
 export declare function decodeStoreError(data: Uint8Array): StoreError;
 
+export declare function decodeStoreUsage(data: Uint8Array): StoreUsage;
+
+export declare function decodeStoreUsageResult(data: Uint8Array): StoreUsageResult;
+
 export declare function decodeStored(data: Uint8Array): Stored;
 
 export declare function decodeUpload(data: Uint8Array): Upload;
+
+export declare function decodeWriterUsage(data: Uint8Array): WriterUsage;
+
+export declare function decodeWriterUsageResult(data: Uint8Array): WriterUsageResult;
 
 export declare function encode(v: OpenResult): Uint8Array;
 
 export declare function encodeAbortResult(v: AbortResult): Uint8Array;
 
 export declare function encodeAppendResult(v: AppendResult): Uint8Array;
+
+export declare function encodeApplicationUsage(v: ApplicationUsage): Uint8Array;
 
 export declare function encodeBasis(v: Basis): Uint8Array;
 
@@ -775,6 +865,8 @@ export declare function encodeManifest(v: Manifest): Uint8Array;
 
 export declare function encodeManifestHolders(v: ManifestHolders): Uint8Array;
 
+export declare function encodeMissingResult(v: MissingResult): Uint8Array;
+
 export declare function encodeName(v: Name): Uint8Array;
 
 export declare function encodeObject(v: Object): Uint8Array;
@@ -805,9 +897,17 @@ export declare function encodeStore(v: Store): Uint8Array;
 
 export declare function encodeStoreError(v: StoreError): Uint8Array;
 
+export declare function encodeStoreUsage(v: StoreUsage): Uint8Array;
+
+export declare function encodeStoreUsageResult(v: StoreUsageResult): Uint8Array;
+
 export declare function encodeStored(v: Stored): Uint8Array;
 
 export declare function encodeUpload(v: Upload): Uint8Array;
+
+export declare function encodeWriterUsage(v: WriterUsage): Uint8Array;
+
+export declare function encodeWriterUsageResult(v: WriterUsageResult): Uint8Array;
 
 export declare const fromJson: <K extends keyof JsonRecords>(kind: K, data: Uint8Array) => JsonRecords[K];
 
@@ -818,6 +918,8 @@ export declare const maxAppendBytes: number;
 export declare function newAbortResult(): AbortResult;
 
 export declare function newAppendResult(): AppendResult;
+
+export declare function newApplicationUsage(): ApplicationUsage;
 
 export declare function newBasis(): Basis;
 
@@ -845,6 +947,8 @@ export declare function newHoldResult(): HoldResult;
 
 export declare function newHolder(): Holder;
 
+export declare function newIdempotencyKey(): string;
+
 export declare function newInventoryPage(): InventoryPage;
 
 export declare function newListedObject(): ListedObject;
@@ -854,6 +958,8 @@ export declare function newListingPage(): ListingPage;
 export declare function newManifest(): Manifest;
 
 export declare function newManifestHolders(): ManifestHolders;
+
+export declare function newMissingResult(): MissingResult;
 
 export declare function newName(): Name;
 
@@ -885,9 +991,49 @@ export declare function newStore(): Store;
 
 export declare function newStoreError(): StoreError;
 
+export declare function newStoreUsage(): StoreUsage;
+
+export declare function newStoreUsageResult(): StoreUsageResult;
+
 export declare function newStored(): Stored;
 
 export declare function newUpload(): Upload;
+
+export declare function newWriterUsage(): WriterUsage;
+
+export declare function newWriterUsageResult(): WriterUsageResult;
+
+export declare function resolveStorage(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ContentReaderClient>;
+
+export declare function resolveStorageChanges(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ContentChangesClient>;
+
+export declare function resolveStorageHolds(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<HoldsClient>;
+
+export declare function resolveStorageInventory(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<InventoryClient>;
+
+export declare function resolveStorageManifests(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ManifestsClient>;
+
+export declare function resolveStorageRemovalInventory(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<InventorySourceClient>;
+
+export declare function resolveStorageRemover(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ContentRemoverClient>;
+
+export declare function resolveStorageWriter(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ContentWriterClient>;
+
+export declare const storageChangesContract: "abstraction.storage/content-changes@1";
+
+export declare const storageContract: "abstraction.storage/content-reader@1";
+
+export declare const storageHoldsContract: "abstraction.storage/holds@1";
+
+export declare const storageInventoryContract: "abstraction.storage/inventory@1";
+
+export declare const storageManifestsContract: "abstraction.storage/manifests@1";
+
+export declare const storageRemovalInventoryContract: "abstraction.storage/inventory-source@1";
+
+export declare const storageRemoverContract: "abstraction.storage/content-remover@1";
+
+export declare const storageWriterContract: "abstraction.storage/content-writer@1";
 
 export declare const toJson: <K extends keyof JsonRecords>(kind: K, value: JsonRecords[K]) => Uint8Array;
 

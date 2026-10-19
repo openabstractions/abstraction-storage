@@ -117,6 +117,26 @@ type Writable interface {
 	Commit(Ref) error
 }
 
+// Reserving is an OPTIONAL capability: a store that gives each writer a
+// reservation of its own (abstraction.storage/reserving@1, STO-W17).
+//
+// Place hands every writer of one digest the same location, which suits a
+// delegated writer that needs one known name. A writer that holds the bytes
+// itself reserves instead, so no other writer of the digest can truncate,
+// remove or publish its bytes.
+type Reserving interface {
+	// Reserve creates a new empty reservation for this writer alone. The
+	// store picks its name, creates it exclusively and never truncates it.
+	// When the digest is already committed it returns the stored Ref, as
+	// Place does. Writable.Commit on the returned Ref publishes this
+	// reservation alone.
+	Reserve(digest string, size int64) (Ref, error)
+	// Discard removes exactly the reservation the Ref names and nothing
+	// else. A reservation already gone, and a Ref naming committed bytes,
+	// answer nil without an effect.
+	Discard(Ref) error
+}
+
 var (
 	// ErrReadOnly is returned by Place on a store that can only be read. The
 	// foreign stores are all like this: we look inside Ollama's blobs, and we

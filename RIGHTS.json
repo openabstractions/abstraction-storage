@@ -11,6 +11,30 @@
   "definitions": [
     {
       "definition": {
+        "action": "abstraction.storage/borrow",
+        "owner_contract": "abstraction.storage/loan@1",
+        "operations": [
+          "abstraction.storage/loan@1#Borrow"
+        ],
+        "resource_profile": "abstraction.rights/legacy-exact-string@1",
+        "resource_type": "string (model:\u003cstorage manifest id\u003e)",
+        "enforced_by": [
+          "abstraction.storage/loan@1"
+        ],
+        "disclosure": "Borrow a model's memory for an engine the caller launches: read-only handles in the caller's process, never a path. Return and Loans reach the caller's own loans only.",
+        "lifecycle": "One model by manifest id; granted to the engine-provider programs the installation registers (architect rulings 2026-11-23, A7). An application never borrows.",
+        "first_use": "none",
+        "served": true
+      },
+      "label": "abstraction.storage/borrow",
+      "supported_selectors": [],
+      "first_use_selectors": [],
+      "collection": "One model by manifest id; granted to the engine-provider programs the installation registers (architect rulings 2026-11-23, A7). An application never borrows.",
+      "all_effect": "",
+      "request_type": "string (model:\u003cstorage manifest id\u003e)"
+    },
+    {
+      "definition": {
         "action": "abstraction.storage/content.observe",
         "owner_contract": "abstraction.storage/content-changes@1",
         "operations": [
@@ -41,6 +65,7 @@
         "operations": [
           "abstraction.storage/content-reader@1#Open",
           "abstraction.storage/content-reader@1#Read",
+          "abstraction.storage/content-reader@1#Missing",
           "abstraction.storage/inventory@1#List",
           "abstraction.storage/inventory@1#ListStore",
           "abstraction.storage/inventory@1#Holders",
@@ -53,7 +78,7 @@
           "abstraction.storage/content-reader@1",
           "abstraction.storage/inventory@1"
         ],
-        "disclosure": "Open/read verified-by-consumer content through bounded chunks. List/find/holders/unheld composed inventory.",
+        "disclosure": "Open/read verified-by-consumer content through bounded chunks. Missing answers which readable digests the store lacks. List/find/holders/unheld composed inventory.",
         "lifecycle": "Exact digest OR caller-owned published profile bytes. Composed stores/files/holders; content.read filters objects/manifests. ListStore limits data source selection, not authority.",
         "first_use": "none",
         "served": true
@@ -77,15 +102,15 @@
         "enforced_by": [
           "abstraction.storage/content-remover@1"
         ],
-        "disclosure": "Remove verified unheld content through the Panel operator.",
-        "lifecycle": "A bound Panel operator requires the exact account and store rights and confirmed removal. Held or in-use content is refused.",
-        "first_use": "none",
+        "disclosure": "Remove verified unheld content and OA's model files through the Panel operator.",
+        "lifecycle": "A bound Panel operator requires the exact account right, which its first removal asks for once, and confirmed removal; a store's own rule refuses only when denied. Held or in-use content is refused.",
+        "first_use": "exact",
         "served": true
       },
       "label": "abstraction.storage/content.remove",
       "supported_selectors": [],
       "first_use_selectors": [],
-      "collection": "A bound Panel operator requires the exact account and store rights and confirmed removal. Held or in-use content is refused.",
+      "collection": "A bound Panel operator requires the exact account right, which its first removal asks for once, and confirmed removal; a store's own rule refuses only when denied. Held or in-use content is refused.",
       "all_effect": "",
       "request_type": "string (legacy exact resource)"
     },

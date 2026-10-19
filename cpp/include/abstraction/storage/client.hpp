@@ -23,7 +23,6 @@ class Client {
 public:
  explicit Client(std::string endpoint):endpoint_(std::move(endpoint)){}
  Client(std::string endpoint,ipc::Deadline deadline):endpoint_(std::move(endpoint)),deadline_(deadline){}
- Client with_deadline(ipc::Deadline deadline)const{auto copy=*this;copy.deadline_=deadline;return copy;}
  Client with_server_expectation(std::optional<ipc::ServerExpectation> server) const {auto copy=*this;copy.server_=std::move(server);return copy;}
  Client with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.cancellation_=std::move(token);return copy;}
  content::OpenResult open(const std::string& digest)const{
@@ -94,7 +93,6 @@ class Writer {
 public:
  explicit Writer(std::string endpoint):endpoint_(std::move(endpoint)){}
  Writer(std::string endpoint,ipc::Deadline deadline):endpoint_(std::move(endpoint)),deadline_(deadline){}
- Writer with_deadline(ipc::Deadline deadline)const{auto copy=*this;copy.deadline_=deadline;return copy;}
  Writer with_server_expectation(std::optional<ipc::ServerExpectation> server)const{auto copy=*this;copy.server_=std::move(server);return copy;}
  Writer with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.cancellation_=std::move(token);return copy;}
  static std::string new_request_id(){

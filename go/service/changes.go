@@ -53,6 +53,7 @@ type changeJournal struct {
 	listing   bool
 	closed    bool
 	now       func() time.Time
+	expiry    *expiry
 }
 
 func randomToken() (string, error) {
@@ -154,15 +155,19 @@ func (j *changeJournal) poll() {
 	}
 }
 
-func (j *changeJournal) sweep() {
+func (j *changeJournal) sweep() soonest {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	var next soonest
 	now := j.now()
 	for id, s := range j.snapshots {
 		if !now.Before(s.expires) {
 			delete(j.snapshots, id)
+		} else {
+			next.add(s.expires.Sub(now))
 		}
 	}
+	return next
 }
 
 func (j *changeJournal) close() {
@@ -375,6 +380,7 @@ func (c changesReceiver) List(continuation string, limit int64) (api.ListingPage
 		return refusal(api.ListingOutcomeInvalid)
 	}
 	snap.expires = j.now().Add(SnapshotIdle)
+	j.expiry.note(SnapshotIdle)
 	objects, cursor := snap.objects, snap.cursor
 	j.mu.Unlock()
 

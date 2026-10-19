@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 project(storage_content_consumer LANGUAGES CXX)
-set(STORAGE_CONTENT_REQUIRED_VERSION "0.8" CACHE STRING "Required native Storage client package version")
+set(STORAGE_CONTENT_REQUIRED_VERSION "0.9" CACHE STRING "Required native Storage client package version")
 find_package(abstraction_storage_content ${STORAGE_CONTENT_REQUIRED_VERSION} CONFIG REQUIRED)
 get_target_property(storage_includes abstraction::storage_client INTERFACE_INCLUDE_DIRECTORIES)
 foreach(directory IN LISTS storage_includes)

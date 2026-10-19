@@ -630,3 +630,19 @@ class Writable:
         """Commit already-written bytes under their digest, making a reservation
         findable. Preserve provider validation and errors."""
         raise NotImplementedError
+
+
+class Reserving:
+    """Optional direct provider extension: one reservation per writer.
+    Writable.Commit on a reserved reference publishes that reservation alone."""
+
+    def reserve(self, digest: str, size: int) -> Ref:
+        """Create a new empty reservation for this writer alone. The provider
+        chooses its name, creates it exclusively and never truncates it. A
+        committed digest returns the stored reference, as Place does."""
+        raise NotImplementedError
+
+    def discard(self, reference: Ref) -> None:
+        """Remove exactly the reservation this reference names and nothing else. A
+        reservation already gone is no failure."""
+        raise NotImplementedError

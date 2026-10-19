@@ -13,7 +13,7 @@
 <h1>Schema</h1>
 <p class="lead">Use this reference to inspect fields, methods, accepted values and failure outcomes. For setup and working examples, start with the <a href="reference.html">API guide</a>.</p>
 <p>Definition: <code>abstraction.storage.api</code></p>
-<nav aria-label="Schema sections" class="meta"><a href="#service-Store">Store</a> · <a href="#service-Local">Local</a> · <a href="#service-Writable">Writable</a> · <a href="#types">Types</a> · <a href="#structs">Fields</a> · <a href="#constants">Constants</a> · <a href="#encoding">Encoding</a> · <a href="#refusals">Refusals</a></nav>
+<nav aria-label="Schema sections" class="meta"><a href="#service-Store">Store</a> · <a href="#service-Local">Local</a> · <a href="#service-Writable">Writable</a> · <a href="#service-Reserving">Reserving</a> · <a href="#types">Types</a> · <a href="#structs">Fields</a> · <a href="#constants">Constants</a> · <a href="#encoding">Encoding</a> · <a href="#refusals">Refusals</a></nav>
 <h2 id="service-Store">Interface <code>Store</code> <span class="tag">[DEF-S1]</span></h2>
 <p>Direct provider interface. No IPC endpoint is supplied; native provider binding handles errors and reference provenance.</p>
 <p>Interface-only output: implement these methods directly. No IPC client, dispatcher, message envelope or transport binding is emitted. Record codecs remain available. Method return/error signatures are retained; oneway marks the schema declaration, not a delivery or persistence guarantee for a direct call.</p>
@@ -41,6 +41,18 @@
 <p>Interface-only output: implement these methods directly. No IPC client, dispatcher, message envelope or transport binding is emitted. Record codecs remain available. Method return/error signatures are retained; oneway marks the schema declaration, not a delivery or persistence guarantee for a direct call.</p>
 <p>Commit already-written bytes under their digest, making a reservation findable. Preserve provider validation and errors.</p>
 <h3><code>Commit</code></h3><p><code>request-response</code> <code>void</code> · idempotent <span class="tag">[DEF-S3]</span></p><ul>
+<li>Argument 1: <code>Ref</code> <code>reference</code> (required, including zero/false/empty)</li>
+</ul>
+<h2 id="service-Reserving">Interface <code>Reserving</code> <span class="tag">[DEF-S1]</span></h2>
+<p>Optional direct provider extension: one reservation per writer. Writable.Commit on a reserved reference publishes that reservation alone.</p>
+<p>Interface-only output: implement these methods directly. No IPC client, dispatcher, message envelope or transport binding is emitted. Record codecs remain available. Method return/error signatures are retained; oneway marks the schema declaration, not a delivery or persistence guarantee for a direct call.</p>
+<p>Create a new empty reservation for this writer alone. The provider chooses its name, creates it exclusively and never truncates it. A committed digest returns the stored reference, as Place does.</p>
+<h3><code>Reserve</code></h3><p><code>request-response</code> <code>Ref</code></p><ul>
+<li>Argument 1: <code>string</code> <code>digest</code> (required, including zero/false/empty)</li>
+<li>Argument 2: <code>i64</code> <code>size</code> (required, including zero/false/empty)</li>
+</ul>
+<p>Remove exactly the reservation this reference names and nothing else. A reservation already gone is no failure.</p>
+<h3><code>Discard</code></h3><p><code>request-response</code> <code>void</code> · idempotent <span class="tag">[DEF-S3]</span></p><ul>
 <li>Argument 1: <code>Ref</code> <code>reference</code> (required, including zero/false/empty)</li>
 </ul>
 <h2 id="encoding">Encoding <span class="tag">[DEF-E1]</span></h2>

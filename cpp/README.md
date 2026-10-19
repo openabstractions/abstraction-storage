@@ -7,7 +7,7 @@ client that reads and writes through the Go content service. Applications keep
 backend paths and storage permissions with the service owner.
 
 ```cmake
-find_package(abstraction_storage_content 0.8 CONFIG REQUIRED)
+find_package(abstraction_storage_content 0.9 CONFIG REQUIRED)
 target_link_libraries(your_application PRIVATE abstraction::storage_client)
 ```
 

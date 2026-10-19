@@ -633,4 +633,9 @@ struct Writable{virtual ~Writable()=default;
 virtual void commit(const Ref& reference)=0;
 };
 
+struct Reserving{virtual ~Reserving()=default;
+virtual Ref reserve(const std::string& digest,const std::int64_t& size)=0;
+virtual void discard(const Ref& reference)=0;
+};
+
 }  // namespace abstraction::storage::api

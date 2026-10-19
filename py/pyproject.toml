@@ -5,7 +5,7 @@ build-backend="setuptools.build_meta"
 name="abstraction-storage-content"
 version="0.0.0"
 requires-python=">=3.10"
-dependencies=["abstraction-ipc"]
+dependencies=["abstraction-ipc", "abstraction-rights==0.0.0"]
 [tool.setuptools.packages.find]
 where=["."]
 include=["abstraction.storage.content*"]

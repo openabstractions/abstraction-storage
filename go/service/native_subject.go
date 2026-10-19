@@ -17,6 +17,8 @@ const nativeScopeProfile = "owner-native-program@1"
 
 // nativeOwner is captured only by the receiving host. Executable records the
 // observation; account and canonical Program select new durable identities.
+// For a process inside an OA box both Program and Executable are the box's
+// subject (identity ID-O1), and the legacy scope derives from it.
 type nativeOwner struct {
 	AccountKind string `json:"account_kind"`
 	Account     string `json:"account"`
@@ -37,9 +39,18 @@ func (n nativeOwner) valid(scope string) bool {
 		account = err == nil && uid >= 0 && strconv.Itoa(uid) == n.Account
 	}
 	return account && len(n.Account) <= 256 &&
-		!strings.ContainsAny(n.Account, "\x00\r\n") && identity.ValidSubjectProgram(n.Program) &&
+		!strings.ContainsAny(n.Account, "\x00\r\n") && n.validProgram() && n.scope() == scope
+}
+
+// validProgram accepts a box subject observed as itself, and any other subject
+// program observed as a clean absolute image.
+func (n nativeOwner) validProgram() bool {
+	if identity.ValidOneBoxSubject(n.Program) {
+		return n.Executable == n.Program
+	}
+	return identity.ValidSubjectProgram(n.Program) &&
 		filepath.IsAbs(n.Executable) && filepath.Clean(n.Executable) == n.Executable &&
-		!strings.ContainsAny(n.Executable, "\x00\r\n") && len(n.Executable) <= 4096 && n.scope() == scope
+		!strings.ContainsAny(n.Executable, "\x00\r\n") && len(n.Executable) <= 4096
 }
 
 func (n nativeOwner) sameProgram(other nativeOwner) bool {

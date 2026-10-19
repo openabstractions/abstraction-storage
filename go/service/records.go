@@ -155,8 +155,19 @@ func (w *writers) load() error {
 
 // cleanStaging removes the provider's reservation for a digest that is not
 // findable and returns a failed removal. Place is the provider's
-// side-effect-free location choice.
+// side-effect-free location choice. A provider offering Reserving removes the
+// digest's reservations whose writers stopped, and Place's shared location
+// stays for its own writer (STO-W17, STO-W18).
 func (w *writers) cleanStaging(digest string, size int64) error {
+	if _, shared := w.store.(sharedReservations); !shared {
+		if _, found := w.store.Find(digest); found {
+			return nil
+		}
+		if d, ok := w.store.(interface{ DiscardStopped(string) error }); ok {
+			return d.DiscardStopped(digest)
+		}
+		return nil
+	}
 	if _, found := w.store.Find(digest); found {
 		return nil
 	}

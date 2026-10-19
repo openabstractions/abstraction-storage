@@ -30,6 +30,12 @@ type RemovalOptions struct {
 	// Gate admits the bound Panel and decides its account and exact store right.
 	Gate  Policy
 	Holds Policy
+	// Read admits the bound Panel to list removal candidates and read usage
+	// (STO-W16). It never asks the person. Nil reads through Gate.
+	Read Policy
+	// Models is OA's model store, removed through the same tickets and
+	// answers as committed content. Nil serves no model store.
+	Models ModelStore
 	// Sources includes every accepted source, including one that is currently
 	// unavailable. An unavailable source supplies no Reader.
 	Sources Sources
@@ -47,6 +53,9 @@ type RemovalOptions struct {
 	CompleteInline     func(context.Context, string) error
 	ArchiveRestore     ArchiveRestoreHandler
 	ArchiveRestoreWork func(context.Context, ArchivePlacement, ArchiveRelease)
+	// ArchiveKeep keeps model files in the person's download archive
+	// (OA/storage-archive-keep@1). Nil answers that protocol unsupported.
+	ArchiveKeep ArchiveKeeper
 }
 
 type removal struct {
@@ -60,6 +69,7 @@ type removal struct {
 	seen    map[string]bool
 	fenced  bool
 	now     func() time.Time
+	events  modelEvents
 }
 
 type removalRecords struct {
@@ -106,7 +116,26 @@ func (h *Component) EnableRemoval(options RemovalOptions) error {
 		r.data = data
 	}
 	h.removals = r
+	if h.writers != nil {
+		h.writers.holds = r.activeHolds
+	}
 	return nil
+}
+
+// activeHolds is each program's actively held digests, for the write
+// guard's accounting (STO-W15).
+func (r *removal) activeHolds() map[ledgerWriter][]string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := r.now()
+	out := map[ledgerWriter][]string{}
+	for _, h := range r.data.Holds {
+		if h.active(now) {
+			w := writerOf(h.Owner)
+			out[w] = append(out[w], h.Hold.Target)
+		}
+	}
+	return out
 }
 
 func (r *removal) saveLocked() error {
@@ -140,6 +169,9 @@ func (c removalReceiver) Remove(target string) (api.RemoveResult, error) {
 	}
 	ticket, ok := c.openTicket(target)
 	if !ok {
+		if ticket, ok := c.openModelTicket(target); ok {
+			return c.removeModel(ticket)
+		}
 		return api.RemoveResult{Outcome: api.RemoveOutcomeForbidden, Holders: []api.Holder{}}, nil
 	}
 	return c.checkFor(ticket.digest, true, ticket, nil)
@@ -155,14 +187,20 @@ func (c removalReceiver) checkFor(target string, remove bool, ticket removalTick
 		return api.RemoveResult{Outcome: outcome, Holders: []api.Holder{}}, nil
 	}
 	r := c.removal
-	if status := decide(c.ctx, c.scope, r.options.Gate, c.peer, RemovalAccount); status != "" {
+	// Checking a candidate reads under the operator's read admission, which
+	// asks nothing; only a removal decides the removal right (STO-W16).
+	gate := r.options.Gate
+	if !remove && r.options.Read != nil {
+		gate = r.options.Read
+	}
+	if status := decide(c.ctx, c.scope, gate, c.peer, RemovalAccount); status != "" {
 		return result(removalGateOutcome(status))
 	}
 	if !contentdigest.Valid(target) {
 		return result(api.RemoveOutcomeInvalid)
 	}
 	resource := "store:" + r.store.Name()
-	if status := decide(c.ctx, c.scope, r.options.Gate, c.peer, resource); status != "" {
+	if status := decide(c.ctx, c.scope, gate, c.peer, resource); status != "" {
 		return result(removalGateOutcome(status))
 	}
 	proof, err := r.store.ObserveRemoval(c.ctx, target)
@@ -229,10 +267,10 @@ func (c removalReceiver) checkFor(target string, remove bool, ticket removalTick
 			return result(removalGateOutcome(status))
 		}
 	}
-	if status := decide(c.ctx, c.scope, r.options.Gate, c.peer, RemovalAccount); status != "" {
+	if status := decide(c.ctx, c.scope, gate, c.peer, RemovalAccount); status != "" {
 		return result(removalGateOutcome(status))
 	}
-	if status := decide(c.ctx, c.scope, r.options.Gate, c.peer, resource); status != "" {
+	if status := decide(c.ctx, c.scope, gate, c.peer, resource); status != "" {
 		return result(removalGateOutcome(status))
 	}
 	if err := c.withoutLocalLease(target, func() error {
@@ -298,7 +336,7 @@ func (c removalReceiver) checkFor(target string, remove bool, ticket removalTick
 	}
 	delete(r.first, target)
 	if r.options.InlineAnswer != nil {
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(c.ctx), 5*time.Second)
+		ctx, cancel := completionContext(c.ctx)
 		defer cancel()
 		err := r.store.CompleteRetiredRemoval(ctx, target, proof.Binding(), ticket.occurrence, func() error {
 			return r.options.CompleteInline(ctx, ticket.occurrence)
@@ -423,4 +461,16 @@ func observeRemoval(ctx context.Context, designated []DesignatedSource, target s
 	}
 	sort.Strings(sources)
 	return sources, holders, nil
+}
+
+// completionContext keeps the caller's deadline for the bookkeeping that
+// follows a removal whose files are already gone, and drops only the
+// caller's cancellation, so a caller leaving after the files go cannot
+// strand the record half-written.
+func completionContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	detached := context.WithoutCancel(ctx)
+	if deadline, ok := ctx.Deadline(); ok {
+		return context.WithDeadline(detached, deadline)
+	}
+	return context.WithCancel(detached)
 }

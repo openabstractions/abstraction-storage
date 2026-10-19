@@ -37,6 +37,7 @@ type Component struct {
 	inventory *inventory
 	removals  *removal
 	interval  time.Duration
+	expiry    *expiry
 	owner     string
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -77,7 +78,9 @@ func NewComponent(store storage.Store, policy Policy) (*Component, error) {
 		return nil, errors.New("storage: service principal unavailable")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Component{registry: newRegistry(store, policy), owner: owner.Uid, ctx: ctx, cancel: cancel}, nil
+	registry, expiry := newRegistry(store, policy), newExpiry()
+	registry.expiry = expiry
+	return &Component{registry: registry, expiry: expiry, owner: owner.Uid, ctx: ctx, cancel: cancel}, nil
 }
 func (h *Host) Close() error {
 	var e error
@@ -133,6 +136,7 @@ func (h *Component) EnableChanges(observe Policy, interval time.Duration, capaci
 	if err != nil {
 		return err
 	}
+	journal.expiry = h.expiry
 	h.changes, h.interval = journal, interval
 	return nil
 }
@@ -167,6 +171,7 @@ func (h *Component) EnableWriter(policy Policy, limit int64, records casapi.Stor
 	if err != nil {
 		return err
 	}
+	w.expiry = h.expiry
 	w.report = func(err error) {
 		if h.OnError != nil {
 			h.OnError(err)
@@ -174,6 +179,9 @@ func (h *Component) EnableWriter(policy Policy, limit int64, records casapi.Stor
 	}
 	w.failed(w.unreported)
 	w.unreported = nil
+	if h.removals != nil {
+		w.holds = h.removals.activeHolds
+	}
 	h.writers = w
 	return nil
 }
@@ -223,6 +231,9 @@ func (h *Host) Serve(ctx context.Context) error {
 			if e == nil {
 				reply, private := h.Component.archiveRestore(call, callCtx)
 				if !private {
+					reply, private = h.Component.archiveKeep(call, callCtx, h.spawn)
+				}
+				if !private {
 					reply, e = api.ServeEndpoint(call.Frame, "openabstractions", "", h.Component.Services(call, callCtx)...)
 				}
 				if e == nil {
@@ -234,6 +245,16 @@ func (h *Host) Serve(ctx context.Context) error {
 			}
 		}()
 	}
+}
+
+// spawn runs work that a call starts beyond its own deadline. Serve joins
+// it; the call's own worker counts, so the join cannot have begun.
+func (h *Host) spawn(work func()) {
+	h.workers.Add(1)
+	go func() {
+		defer h.workers.Done()
+		work()
+	}()
 }
 
 // Start begins expiration and change polling for this component lifetime.
@@ -285,27 +306,39 @@ func (h *Component) Start(ctx context.Context) error {
 					return
 				case <-ticker.C:
 					changes.poll()
-					changes.sweep()
 				}
 			}
 		}()
 	}
+	// The sweep runs when the soonest held entry expires and sleeps while
+	// none is held; the first pass covers identities restored at load.
 	go func() {
 		defer h.workers.Done()
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
+		var timer *time.Timer
+		var wake <-chan time.Time
+		defer func() {
+			if timer != nil {
+				timer.Stop()
+			}
+		}()
 		for {
+			h.expiry.begin()
+			next := h.registry.sweep()
+			if writers != nil {
+				next.join(writers.sweep())
+			}
+			if composed != nil {
+				next.join(composed.sweep())
+			}
+			if changes != nil {
+				next.join(changes.sweep())
+			}
+			timer, wake = h.expiry.arm(timer, next)
 			select {
 			case <-h.ctx.Done():
 				return
-			case <-ticker.C:
-				h.registry.sweep()
-				if writers != nil {
-					writers.sweep()
-				}
-				if composed != nil {
-					composed.sweep()
-				}
+			case <-wake:
+			case <-h.expiry.kick:
 			}
 		}
 	}()
@@ -353,7 +386,7 @@ func (h *Component) Services(call *listen.FramedCall, callCtx context.Context) [
 		services = append(services, &api.ContentChangesDispatcher{Handler: changesReceiver{journal: changes, scope: scope, peer: peer, ctx: callCtx, wait: wait}})
 	}
 	if composed != nil {
-		services = append(services, &api.InventoryDispatcher{Handler: inventoryReceiver{inventory: composed, scope: scope, peer: peer, ctx: callCtx}})
+		services = append(services, &api.InventoryDispatcher{Handler: inventoryReceiver{inventory: composed, removal: removals, scope: scope, peer: peer, ctx: callCtx}})
 	}
 	if removals != nil {
 		receiver := removalReceiver{removal: removals, registry: h.registry, writers: writers, scope: scope, peer: peer, ctx: callCtx}
@@ -369,8 +402,11 @@ func callerScope(peer *identity.Peer, owner string) string {
 	return scope
 }
 
-// callerCapture keeps the legacy encoding and its bound path observation at
-// their existing owner. The canonical binding consumes the observation directly.
+// callerCapture keeps the legacy encoding and its observation at their
+// existing owner. The canonical binding consumes the observation directly. The
+// observation is the clean bound image path, or for a process inside an OA box
+// the box's subject (identity ID-O1): two boxes of one image, and that image
+// run outside every box, hold three distinct scopes.
 func callerCapture(peer *identity.Peer, owner string) (string, string) {
 	if peer == nil {
 		return "", ""
@@ -379,17 +415,18 @@ func callerCapture(peer *identity.Peer, owner string) (string, string) {
 	if verdict != identity.OwnerAdmitted {
 		return "", ""
 	}
-	path, e := peer.Path.AtLeast(listen.Program.Path)
-	if e != nil || !filepath.IsAbs(path) {
+	observed, e := identity.ScopeProgram(peer, listen.Program.Path)
+	if e != nil {
 		return "", ""
 	}
-	return legacyOwnerProgramJSON(s.AccountKind, s.Account, path), filepath.Clean(path)
+	return legacyOwnerProgramJSON(s.AccountKind, s.Account, observed), observed
 }
 
 // legacyOwnerProgramJSON preserves storage's retained raw JSON scope. It is
 // distinct from acceptanceprovider's hashed owner-program scope and grants no
-// identity proof. Existing records keep these exact bytes.
+// identity proof. Existing records keep these exact bytes. A box subject keeps
+// its own spelling, and no absolute image path spells one.
 func legacyOwnerProgramJSON(kind, account, executable string) string {
-	raw, _ := json.Marshal([]string{"owner-program@1", kind, account, filepath.Clean(executable)})
+	raw, _ := json.Marshal([]string{"owner-program@1", kind, account, identity.CleanScopeProgram(executable)})
 	return string(raw)
 }

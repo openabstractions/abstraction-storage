@@ -82,8 +82,12 @@ type inventory struct {
 	sources   Sources
 	cursor    func() string
 	snapshots map[string]*inventorySnapshot
-	now       func() time.Time
-	closed    bool
+	// unheld is the first sighting of each item Unheld found unheld at its
+	// latest observation (STO-I10).
+	unheld map[string]unheldMark
+	now    func() time.Time
+	closed bool
+	expiry *expiry
 }
 
 func newInventory(read, gate Policy, sources Sources, cursor func() string) *inventory {
@@ -98,14 +102,21 @@ func (i *inventory) close() {
 	i.mu.Unlock()
 }
 
-func (i *inventory) sweep() {
+func (i *inventory) sweep() soonest {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	var next soonest
+	now := i.now()
 	for id, s := range i.snapshots {
-		if !s.expires.IsZero() && i.now().After(s.expires) {
+		switch {
+		case s.expires.IsZero():
+		case now.After(s.expires):
 			delete(i.snapshots, id)
+		default:
+			next.add(s.expires.Sub(now))
 		}
 	}
+	return next
 }
 
 // EnableInventory adds abstraction.storage/inventory@1 to this endpoint,
@@ -123,6 +134,7 @@ func (h *Component) EnableInventory(gate Policy, sources Sources) error {
 		return errInventoryUnsupported
 	}
 	h.inventory = newInventory(h.registry.policy, gate, sources, h.changeCursor)
+	h.inventory.expiry = h.expiry
 	return nil
 }
 
@@ -152,9 +164,12 @@ func (h *Component) changeCursor() string {
 
 type inventoryReceiver struct {
 	inventory *inventory
-	scope     string
-	peer      *identity.Peer
-	ctx       context.Context
+	// removal is the declared-hold table Unheld reads (STO-I10); nil keeps
+	// Unheld unavailable under STO-I8.
+	removal *removal
+	scope   string
+	peer    *identity.Peer
+	ctx     context.Context
 }
 
 func inventoryRefusal(outcome api.InventoryOutcome) (api.InventoryPage, error) {
@@ -442,6 +457,18 @@ func (c inventoryReceiver) listStoreScoped(store, continuation string, limit int
 		return inventoryRefusal(inventoryOutcome(status))
 	}
 	i := c.inventory
+	return c.listFrozen(store, continuation, limit, func() ([]api.Store, []record, string) {
+		if store == "" {
+			return i.compose(c.ctx)
+		}
+		return i.composeStore(c.ctx, store)
+	})
+}
+
+// listFrozen pages one frozen composition. key binds the continuation to
+// the listing that froze it: a store name, "" for List, or Unheld's key.
+func (c inventoryReceiver) listFrozen(store, continuation string, limit int64, compose func() ([]api.Store, []record, string)) (api.InventoryPage, error) {
+	i := c.inventory
 	i.sweep()
 	i.mu.Lock()
 	if i.closed {
@@ -461,14 +488,7 @@ func (c inventoryReceiver) listStoreScoped(store, continuation string, limit int
 			return inventoryRefusal(api.InventoryOutcomeUnavailable)
 		}
 		i.mu.Unlock()
-		var stores []api.Store
-		var records []record
-		status := ""
-		if store == "" {
-			stores, records, status = i.compose(c.ctx)
-		} else {
-			stores, records, status = i.composeStore(c.ctx, store)
-		}
+		stores, records, status := compose()
 		if status != "" {
 			return inventoryRefusal(inventoryOutcome(status))
 		}
@@ -512,6 +532,7 @@ func (c inventoryReceiver) listStoreScoped(store, continuation string, limit int
 		return inventoryRefusal(api.InventoryOutcomeInvalid)
 	}
 	snap.expires = i.now().Add(SnapshotIdle)
+	i.expiry.note(SnapshotIdle)
 	stores, records, cursor := snap.stores, snap.records, snap.cursor
 	i.mu.Unlock()
 
@@ -604,19 +625,6 @@ func verifiedHolds(program string, holds []api.Hold) []api.Hold {
 		out[i].Attestation = api.AttestationVerified
 	}
 	return out
-}
-
-// Unheld needs two observations at least grace_ms apart and a table of
-// declared holds. This composition keeps neither, and says so rather than
-// reporting content as unheld on one reading.
-func (c inventoryReceiver) Unheld(continuation string, limit int64) (api.InventoryPage, error) {
-	if limit < 1 || limit > MaxInventoryPage {
-		return inventoryRefusal(api.InventoryOutcomeInvalid)
-	}
-	if status := c.authorization(); status != "" {
-		return inventoryRefusal(inventoryOutcome(status))
-	}
-	return inventoryRefusal(api.InventoryOutcomeUnavailable)
 }
 
 // Find answers from one composition taken now, because a digest lookup that

@@ -161,6 +161,13 @@ class CloseOutcome(_StrEnum):
     FORBIDDEN = "forbidden"
 
 
+class MissingOutcome(_StrEnum):
+    ANSWERED = "answered"
+    FORBIDDEN = "forbidden"
+    INVALID = "invalid"
+    UNAVAILABLE = "unavailable"
+
+
 class BeginOutcome(_StrEnum):
     STARTED = "started"
     COMMITTED = "committed"
@@ -205,6 +212,13 @@ class Evidence(_StrEnum):
     NAMED = "named"
     FOREIGN = "foreign"
     NONE = "none"
+
+
+class WriterUsageOutcome(_StrEnum):
+    AVAILABLE = "available"
+    FORBIDDEN = "forbidden"
+    INVALID = "invalid"
+    UNAVAILABLE = "unavailable"
 
 
 class ChangeKind(_StrEnum):
@@ -323,6 +337,13 @@ class RemoveOutcome(_StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class StoreUsageOutcome(_StrEnum):
+    AVAILABLE = "available"
+    FORBIDDEN = "forbidden"
+    INVALID = "invalid"
+    UNAVAILABLE = "unavailable"
+
+
 class SourceDescriptionOutcome(_StrEnum):
     DESCRIBED = "described"
     FORBIDDEN = "forbidden"
@@ -353,6 +374,7 @@ class ServiceErrorCode(_StrEnum):
     UNKNOWN_SERVICE = "unknown_service"
     UNKNOWN_METHOD = "unknown_method"
     WRONG_MODE = "wrong_mode"
+    INTERNAL = "internal"
     CALLER_UNAVAILABLE = "caller_unavailable"
     IDENTITY_REQUIRED = "identity_required"
 
@@ -414,6 +436,16 @@ class CloseResult:
 
 
 @dataclasses.dataclass(kw_only=True)
+class MissingResult:
+    """missing lists, in the order asked with repeats removed, every asked digest
+    the store lacks and every asked digest the caller may not read; it is empty
+    for every outcome except answered."""
+
+    outcome: MissingOutcome | None = None
+    missing: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass(kw_only=True)
 class Upload:
     """Opaque staged upload bound to the receiving account/program scope and
     provider lifetime. Size is the declared total; received counts bytes
@@ -471,6 +503,30 @@ class CommitResult:
 @dataclasses.dataclass(kw_only=True)
 class AbortResult:
     outcome: AbortOutcome | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class WriterUsage:
+    """free is the bytes the store's volume has free now, less the declared bytes
+    live uploads still need. floor is the free space Begin keeps on that volume
+    (STO-W14). used is the bytes of present objects the calling program
+    committed or names with an active declared hold, each object counted once
+    (STO-W15). budget is present exactly when the person set a per-app budget;
+    it then bounds used, the remaining bytes of the program's live uploads and a
+    new declared size."""
+
+    free: int = 0
+    floor: int = 0
+    used: int = 0
+    budget: int | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class WriterUsageResult:
+    """usage present exactly for available."""
+
+    outcome: WriterUsageOutcome | None = None
+    usage: WriterUsage | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -793,6 +849,38 @@ class RemoveResult:
 
 
 @dataclasses.dataclass(kw_only=True)
+class ApplicationUsage:
+    """One program's share of the store: bytes and count measure the present
+    objects it committed or names with an active declared hold, each counted
+    once for that program. An object two programs share counts for both."""
+
+    holder: Holder = dataclasses.field(default_factory=Holder)
+    bytes: int = 0
+    count: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class StoreUsage:
+    """free and floor as WriterUsage. applications lists at most 256 programs,
+    largest first. unattributed is the bytes of present objects no program
+    committed or holds. budget is the person's per-app budget, absent when off."""
+
+    free: int = 0
+    floor: int = 0
+    applications: list[ApplicationUsage] = dataclasses.field(default_factory=list)
+    unattributed: int = 0
+    budget: int | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
+class StoreUsageResult:
+    """usage present exactly for available."""
+
+    outcome: StoreUsageOutcome | None = None
+    usage: StoreUsage | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
 class SourceDescription:
     """Refusals carry an empty name and empty lists. capabilities is an open list;
     seeds snapshot, observe, verify, remove. stores carries every store the
@@ -855,6 +943,11 @@ class _ContentReaderCloseArguments:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _ContentReaderMissingArguments:
+    digests: list[str] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass(kw_only=True)
 class _ContentWriterBeginArguments:
     request: str = ""
     digest: str = ""
@@ -876,6 +969,11 @@ class _ContentWriterCommitArguments:
 @dataclasses.dataclass(kw_only=True)
 class _ContentWriterAbortArguments:
     handle: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ContentWriterUsageArguments:
+    pass
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -957,6 +1055,11 @@ class _ContentRemoverRemoveArguments:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _ContentRemoverUsageArguments:
+    pass
+
+
+@dataclasses.dataclass(kw_only=True)
 class _InventorySourceDescribeArguments:
     pass
 
@@ -990,6 +1093,7 @@ class _ServiceFrame:
     service: str = ""
     method: str = ""
     arguments: bytes | str = ""
+    timeout_ms: int | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -1023,6 +1127,11 @@ class _ContentReaderCloseResult:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _ContentReaderMissingResult:
+    value: MissingResult = dataclasses.field(default_factory=MissingResult)
+
+
+@dataclasses.dataclass(kw_only=True)
 class _ContentWriterBeginResult:
     value: BeginResult = dataclasses.field(default_factory=BeginResult)
 
@@ -1040,6 +1149,11 @@ class _ContentWriterCommitResult:
 @dataclasses.dataclass(kw_only=True)
 class _ContentWriterAbortResult:
     value: AbortResult = dataclasses.field(default_factory=AbortResult)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ContentWriterUsageResult:
+    value: WriterUsageResult = dataclasses.field(default_factory=WriterUsageResult)
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -1105,6 +1219,11 @@ class _InventoryFindResult:
 @dataclasses.dataclass(kw_only=True)
 class _ContentRemoverRemoveResult:
     value: RemoveResult = dataclasses.field(default_factory=RemoveResult)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _ContentRemoverUsageResult:
+    value: StoreUsageResult = dataclasses.field(default_factory=StoreUsageResult)
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -1241,6 +1360,36 @@ def _write_close_result(out, v, depth):
     _esc(out, "outcome")
     out += b": "
     _esc(out, v.outcome)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_missing_result(out, v, depth):
+    if isinstance(v.missing, list):
+        _size = len(v.missing)
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.missing, list):
+        for oa_element in v.missing:
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.missing, list):
+        for oa_element in v.missing:
+            if isinstance(oa_element, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise Refusal("bad_value", 0)
+    _closed_enum(MissingOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "missing")
+    out += b": "
+    _strs(out, v.missing, depth + 1)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -1387,6 +1536,68 @@ def _write_abort_result(out, v, depth):
     _esc(out, "outcome")
     out += b": "
     _esc(out, v.outcome)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_writer_usage(out, v, depth):
+    if v.budget is not None and type(v.budget) is not int: raise Refusal("wrong_type", 0)
+    if v.budget is not None and not (-9223372036854775808 <= v.budget <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if type(v.free) is not int: raise Refusal("wrong_type", 0)
+    if v.free < 0 or v.free > 9223372036854775807: raise Refusal("bad_value", 0)
+    if type(v.floor) is not int: raise Refusal("wrong_type", 0)
+    if v.floor < 0 or v.floor > 9223372036854775807: raise Refusal("bad_value", 0)
+    if type(v.used) is not int: raise Refusal("wrong_type", 0)
+    if v.used < 0 or v.used > 9223372036854775807: raise Refusal("bad_value", 0)
+    if v.budget is not None:
+        if type(v.budget) is not int: raise Refusal("wrong_type", 0)
+        if v.budget < 1 or v.budget > 9223372036854775807: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "free")
+    out += b": "
+    _num(out, v.free)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "floor")
+    out += b": "
+    _num(out, v.floor)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "used")
+    out += b": "
+    _num(out, v.used)
+    if v.budget is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "budget")
+        out += b": "
+        _num(out, v.budget)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_writer_usage_result(out, v, depth):
+    _closed_enum(WriterUsageOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.usage is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "usage")
+        out += b": "
+        _write_writer_usage(out, v.usage, depth + 1)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -2162,6 +2373,105 @@ def _write_remove_result(out, v, depth):
     out += b"}"
 
 
+def _write_application_usage(out, v, depth):
+    if type(v.bytes) is not int: raise Refusal("wrong_type", 0)
+    if v.bytes < 0 or v.bytes > 9223372036854775807: raise Refusal("bad_value", 0)
+    if type(v.count) is not int: raise Refusal("wrong_type", 0)
+    if v.count < 0 or v.count > 9223372036854775807: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "holder")
+    out += b": "
+    _write_holder(out, v.holder, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "bytes")
+    out += b": "
+    _num(out, v.bytes)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "count")
+    out += b": "
+    _num(out, v.count)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_store_usage(out, v, depth):
+    if v.budget is not None and type(v.budget) is not int: raise Refusal("wrong_type", 0)
+    if v.budget is not None and not (-9223372036854775808 <= v.budget <= 9223372036854775807): raise Refusal("number_spelling", 0)
+    if type(v.free) is not int: raise Refusal("wrong_type", 0)
+    if v.free < 0 or v.free > 9223372036854775807: raise Refusal("bad_value", 0)
+    if type(v.floor) is not int: raise Refusal("wrong_type", 0)
+    if v.floor < 0 or v.floor > 9223372036854775807: raise Refusal("bad_value", 0)
+    if isinstance(v.applications, list):
+        _size = len(v.applications)
+        if _size > 256: raise Refusal("bad_value", 0)
+    if type(v.unattributed) is not int: raise Refusal("wrong_type", 0)
+    if v.unattributed < 0 or v.unattributed > 9223372036854775807: raise Refusal("bad_value", 0)
+    if v.budget is not None:
+        if type(v.budget) is not int: raise Refusal("wrong_type", 0)
+        if v.budget < 1 or v.budget > 9223372036854775807: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "free")
+    out += b": "
+    _num(out, v.free)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "floor")
+    out += b": "
+    _num(out, v.floor)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "applications")
+    out += b": "
+    _write_list(out, v.applications, depth + 1, _write_application_usage)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "unattributed")
+    out += b": "
+    _num(out, v.unattributed)
+    if v.budget is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "budget")
+        out += b": "
+        _num(out, v.budget)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_store_usage_result(out, v, depth):
+    _closed_enum(StoreUsageOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    if v.usage is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "usage")
+        out += b": "
+        _write_store_usage(out, v.usage, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_source_description(out, v, depth):
     _closed_enum(SourceDescriptionOutcome, v.outcome)
     out += b"{"
@@ -2347,6 +2657,29 @@ def _write_oa_content_reader_close_arguments(out, v, depth):
     out += b"}"
 
 
+def _write_oa_content_reader_missing_arguments(out, v, depth):
+    if isinstance(v.digests, list):
+        _size = len(v.digests)
+        if _size < 1 or _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.digests, list):
+        for oa_element in v.digests:
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.digests, list):
+        for oa_element in v.digests:
+            if isinstance(oa_element, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "digests")
+    out += b": "
+    _strs(out, v.digests, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_content_writer_begin_arguments(out, v, depth):
     out += b"{"
     out += b"\n"
@@ -2416,6 +2749,11 @@ def _write_oa_content_writer_abort_arguments(out, v, depth):
     _esc(out, v.handle)
     out += b"\n"
     _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_content_writer_usage_arguments(out, v, depth):
+    out += b"{"
     out += b"}"
 
 
@@ -2654,6 +2992,11 @@ def _write_oa_content_remover_remove_arguments(out, v, depth):
     out += b"}"
 
 
+def _write_oa_content_remover_usage_arguments(out, v, depth):
+    out += b"{"
+    out += b"}"
+
+
 def _write_oa_inventory_source_describe_arguments(out, v, depth):
     out += b"{"
     out += b"}"
@@ -2726,6 +3069,8 @@ def _write_oa_inventory_source_remove_arguments(out, v, depth):
 
 
 def _write_oa_service_frame(out, v, depth):
+    if v.timeout_ms is not None and type(v.timeout_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.timeout_ms is not None and not (-9223372036854775808 <= v.timeout_ms <= 9223372036854775807): raise Refusal("number_spelling", 0)
     out += b"{"
     out += b"\n"
     _pad(out, depth + 1)
@@ -2750,6 +3095,13 @@ def _write_oa_service_frame(out, v, depth):
     _esc(out, "arguments")
     out += b": "
     out += v.arguments.encode("utf-8") if isinstance(v.arguments, str) else v.arguments
+    if v.timeout_ms is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "timeout_ms")
+        out += b": "
+        _num(out, v.timeout_ms)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -2845,6 +3197,18 @@ def _write_oa_content_reader_close_result(out, v, depth):
     out += b"}"
 
 
+def _write_oa_content_reader_missing_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_missing_result(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_content_writer_begin_result(out, v, depth):
     out += b"{"
     out += b"\n"
@@ -2888,6 +3252,18 @@ def _write_oa_content_writer_abort_result(out, v, depth):
     _esc(out, "value")
     out += b": "
     _write_abort_result(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_content_writer_usage_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_writer_usage_result(out, v.value, depth + 1)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -3044,6 +3420,18 @@ def _write_oa_content_remover_remove_result(out, v, depth):
     _esc(out, "value")
     out += b": "
     _write_remove_result(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_content_remover_usage_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_store_usage_result(out, v.value, depth + 1)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -3832,6 +4220,67 @@ def _read_close_result(r):
     return v
 
 
+def _read_missing_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = MissingResult()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "missing":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.missing = r.str_list()
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.missing)
+    if _size > 256: raise r.refuse("bad_value")
+    if isinstance(v.missing, list):
+        for oa_element in v.missing:
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    if isinstance(v.missing, list):
+        for oa_element in v.missing:
+            if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise r.refuse("bad_value")
+    try:
+        v.outcome = MissingOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
 def _read_upload(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -4136,6 +4585,121 @@ def _read_abort_result(r):
         raise r.refuse("missing_field")
     try:
         v.outcome = AbortOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_writer_usage(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = WriterUsage()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "free":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.free = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "floor":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.floor = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "used":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.used = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "budget":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.budget = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    if v.free < 0 or v.free > 9223372036854775807: raise r.refuse("bad_value")
+    if v.floor < 0 or v.floor > 9223372036854775807: raise r.refuse("bad_value")
+    if v.used < 0 or v.used > 9223372036854775807: raise r.refuse("bad_value")
+    if v.budget is not None:
+        if v.budget < 1 or v.budget > 9223372036854775807: raise r.refuse("bad_value")
+    return v
+
+
+def _read_writer_usage_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = WriterUsageResult()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "usage":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.usage = _read_writer_usage(r)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    try:
+        v.outcome = WriterUsageOutcome(v.outcome)
     except ValueError:
         raise r.refuse("bad_enum") from None
     return v
@@ -5485,6 +6049,183 @@ def _read_remove_result(r):
     return v
 
 
+def _read_application_usage(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = ApplicationUsage()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "holder":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.holder = _read_holder(r)
+            elif key == "bytes":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.bytes = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "count":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.count = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    if v.bytes < 0 or v.bytes > 9223372036854775807: raise r.refuse("bad_value")
+    if v.count < 0 or v.count > 9223372036854775807: raise r.refuse("bad_value")
+    return v
+
+
+def _read_store_usage(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = StoreUsage()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "free":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.free = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "floor":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.floor = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "applications":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.applications = _read_list(r, _read_application_usage)
+            elif key == "unattributed":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.unattributed = r.integer(-9223372036854775808, 9223372036854775807)
+            elif key == "budget":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.budget = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 15 != 15:
+        raise r.refuse("missing_field")
+    if v.free < 0 or v.free > 9223372036854775807: raise r.refuse("bad_value")
+    if v.floor < 0 or v.floor > 9223372036854775807: raise r.refuse("bad_value")
+    _size = len(v.applications)
+    if _size > 256: raise r.refuse("bad_value")
+    if v.unattributed < 0 or v.unattributed > 9223372036854775807: raise r.refuse("bad_value")
+    if v.budget is not None:
+        if v.budget < 1 or v.budget > 9223372036854775807: raise r.refuse("bad_value")
+    return v
+
+
+def _read_store_usage_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = StoreUsageResult()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "usage":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.usage = _read_store_usage(r)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    try:
+        v.outcome = StoreUsageOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
 def _read_source_description(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -5821,6 +6562,54 @@ def _read_oa_content_reader_close_arguments(r):
     return v
 
 
+def _read_oa_content_reader_missing_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentReaderMissingArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "digests":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.digests = r.str_list()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.digests)
+    if _size < 1 or _size > 256: raise r.refuse("bad_value")
+    if isinstance(v.digests, list):
+        for oa_element in v.digests:
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    if isinstance(v.digests, list):
+        for oa_element in v.digests:
+            if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise r.refuse("bad_value")
+    return v
+
+
 def _read_oa_content_writer_begin_arguments(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -5994,6 +6783,40 @@ def _read_oa_content_writer_abort_arguments(r):
     r.depth -= 1
     if seen & 1 != 1:
         raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_content_writer_usage_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentWriterUsageArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if False:
+                pass
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
     return v
 
 
@@ -6573,6 +7396,40 @@ def _read_oa_content_remover_remove_arguments(r):
     return v
 
 
+def _read_oa_content_remover_usage_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentRemoverUsageArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if False:
+                pass
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    return v
+
+
 def _read_oa_inventory_source_describe_arguments(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -6817,6 +7674,11 @@ def _read_oa_service_frame(r):
                     raise r.refuse("duplicate_field")
                 seen |= 8
                 v.arguments = r.raw_value()
+            elif key == "timeout_ms":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.timeout_ms = r.integer(-9223372036854775808, 9223372036854775807)
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -7052,6 +7914,45 @@ def _read_oa_content_reader_close_result(r):
     return v
 
 
+def _read_oa_content_reader_missing_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentReaderMissingResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_missing_result(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def _read_oa_content_writer_begin_result(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -7193,6 +8094,45 @@ def _read_oa_content_writer_abort_result(r):
                     raise r.refuse("duplicate_field")
                 seen |= 1
                 v.value = _read_abort_result(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_content_writer_usage_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentWriterUsageResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_writer_usage_result(r)
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -7715,6 +8655,45 @@ def _read_oa_content_remover_remove_result(r):
     return v
 
 
+def _read_oa_content_remover_usage_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _ContentRemoverUsageResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_store_usage_result(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def _read_oa_inventory_source_describe_result(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -7926,12 +8905,15 @@ _JSON_RECORDS = {
     Chunk: (_write_chunk, _read_chunk),
     ReadResult: (_write_read_result, _read_read_result),
     CloseResult: (_write_close_result, _read_close_result),
+    MissingResult: (_write_missing_result, _read_missing_result),
     Upload: (_write_upload, _read_upload),
     Stored: (_write_stored, _read_stored),
     BeginResult: (_write_begin_result, _read_begin_result),
     AppendResult: (_write_append_result, _read_append_result),
     CommitResult: (_write_commit_result, _read_commit_result),
     AbortResult: (_write_abort_result, _read_abort_result),
+    WriterUsage: (_write_writer_usage, _read_writer_usage),
+    WriterUsageResult: (_write_writer_usage_result, _read_writer_usage_result),
     Change: (_write_change, _read_change),
     ChangePage: (_write_change_page, _read_change_page),
     ListedObject: (_write_listed_object, _read_listed_object),
@@ -7955,6 +8937,9 @@ _JSON_RECORDS = {
     ObjectHolders: (_write_object_holders, _read_object_holders),
     InventoryPage: (_write_inventory_page, _read_inventory_page),
     RemoveResult: (_write_remove_result, _read_remove_result),
+    ApplicationUsage: (_write_application_usage, _read_application_usage),
+    StoreUsage: (_write_store_usage, _read_store_usage),
+    StoreUsageResult: (_write_store_usage_result, _read_store_usage_result),
     SourceDescription: (_write_source_description, _read_source_description),
     SourceChange: (_write_source_change, _read_source_change),
     SourcePage: (_write_source_page, _read_source_page),
@@ -7988,7 +8973,7 @@ def from_json(kind, data):
 
 # _REFUSALS is in the order two of them are chosen between.
 
-_REFUSALS = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "trailing_bytes"]
+_REFUSALS = ["malformed", "bad_string", "number_spelling", "wrong_type", "bad_timestamp", "depth_exceeded", "duplicate_key", "duplicate_field", "unknown_field", "missing_field", "bad_binary", "bad_enum", "bad_value", "trailing_bytes"]
 
 
 def _refusal_rank(word):
@@ -8043,11 +9028,30 @@ def _service_encode(encoder, value, depth):
     return bytes(out)
 
 
-def _service_request(service, method, arguments):
-    v = _ServiceFrame(version=1, service=service, method=method, arguments=arguments)
+def _service_payload(frame):
+    value = _service_decode(_read_oa_service_frame, frame)
+    if value.version != 1:
+        raise DispatchError("unknown_version")
+    return value
+
+
+def _service_request(service, method, arguments, timeout_ms=None):
+    v = _ServiceFrame(version=1, service=service, method=method, arguments=arguments, timeout_ms=timeout_ms)
     frame = _service_encode(_write_oa_service_frame, v, 0)
     _service_decode(_read_oa_service_frame, frame)
     return frame
+
+
+def _service_exchange(transport, service, method, arguments):
+    frame = _service_request(service, method, arguments)
+    exchange = getattr(transport, "_exchange_frame_timed", None)
+    if exchange is None:
+        return transport.exchange_frame(frame)
+    timed = _service_request(service, method, arguments, timeout_ms=0)
+    # The encoder writes timeout_ms last. Split its known final zero only.
+    if not timed.endswith(b'"timeout_ms": 0\n}'):
+        raise Refusal("missing_field", 0)
+    return exchange(frame, timed[:-3], timed[-2:])
 
 
 def _service_check(kind, value, depth=0):
@@ -8126,18 +9130,195 @@ def _service_response(frame, service, method):
         raise ServiceError(error.code, error.message)
     return reply.payload
 
+
+import contextvars as _contextvars
+
+
+class CallContext:
+    """The context a handler call runs under (abstraction-ipc IPC-A1, IPC-D5).
+
+    deadline is a time.monotonic() value, the caller's remaining time the frame
+    carried as timeout_ms, or None when it carried none. closed is a
+    threading.Event the receiver sets when the caller's connection closes."""
+
+    def __init__(self, deadline=None, closed=None):
+        import threading
+        self.deadline = deadline
+        self.closed = closed if closed is not None else threading.Event()
+
+    def remaining(self):
+        """Seconds until the deadline, never below zero, or None without one."""
+        if self.deadline is None:
+            return None
+        import time
+        return max(0.0, self.deadline - time.monotonic())
+
+    def done(self):
+        """Whether the caller's deadline passed or its connection closed."""
+        left = self.remaining()
+        return self.closed.is_set() or (left is not None and left <= 0)
+
+    def wait(self, timeout=None):
+        """Blocks until done() or timeout seconds pass, and answers done()."""
+        import threading
+        left = self.remaining()
+        if left is not None and (timeout is None or left < timeout):
+            timeout = left
+        if timeout is not None:
+            timeout = min(timeout, threading.TIMEOUT_MAX)
+        self.closed.wait(timeout)
+        return self.done()
+
+
+_CALL = _contextvars.ContextVar("call")
+
+
+def call_context():
+    """The CallContext of the handler call running now; outside one, a context
+    with no deadline that never closes."""
+    return _CALL.get(None) or CallContext()
+
+
+def _call_context(request, closed):
+    # A timeout_ms above 100 years reads as absent (abstraction-ipc IPC-A1).
+    deadline = None
+    if request.timeout_ms is not None and request.timeout_ms <= 100 * 365 * 24 * 3600 * 1000:
+        import time
+        deadline = time.monotonic() + max(0, request.timeout_ms) / 1000.0
+    return CallContext(deadline, closed)
+
+
+def _service_reply(request, payload, error=None):
+    # The reply to request: payload on success, else error's code. Even an
+    # error's diagnostic is validated before it reaches the wire.
+    reply = _ServiceReply(version=1, service=request.service, method=request.method,
+                          ok=error is None, payload=payload)
+    if error is not None:
+        if isinstance(error, ServiceError):
+            if error.code:
+                failure = _ServiceError(code=error.code, message=error.message or "")
+            else:
+                failure = _ServiceError(code="internal", message="handler failed")
+        elif isinstance(error, Refusal):
+            failure = _ServiceError(code=error.word)
+        else:
+            failure = _ServiceError(code=error.code)
+        reply.payload = _service_encode(_write_oa_service_error, failure, 1)
+    frame = _service_encode(_write_oa_service_reply, reply, 0)
+    _service_decode(_read_oa_service_reply, frame)
+    return frame
+
+
+def _service_result(cls, writer, reader, kind, result):
+    # A handler's result as the reply payload; a result the contract refuses
+    # reads invalid_result.
+    try:
+        if kind is None:
+            value = cls()
+        else:
+            _service_check(kind, result)
+            value = cls(value=result)
+        payload = _service_encode(writer, value, 1)
+        _service_decode(reader, payload, 1)
+    except Exception:
+        raise ServiceError("invalid_result", "") from None
+    return payload
+
+
+def _handler_failed(service, method):
+    # The reply stays internal; the exception goes to standard error,
+    # which the runtime keeps as the process log.
+    import sys
+    import traceback
+    try:
+        sys.stderr.write("%s %s: handler failed\n%s" % (service, method, traceback.format_exc()))
+    except Exception:
+        pass
+
+
+def _describe_endpoint(request, program, version, services):
+    if request.method != "Describe":
+        return _service_reply(request, "", DispatchError("unknown_method"))
+    arguments = request.arguments.encode("utf-8") if isinstance(request.arguments, str) else bytes(request.arguments)
+    inner = arguments.strip(bytes(_WS))
+    if inner[:1] != b"{" or inner[-1:] != b"}" or inner[1:-1].strip(bytes(_WS)):
+        return _service_reply(request, "", Refusal("unknown_field", 0))
+    out = bytearray(b'{"value":{"outcome":"described","program":')
+    _esc(out, program)
+    out += b',"version":'
+    _esc(out, version)
+    out += b',"services":['
+    for i, service in enumerate(services):
+        contract, ready, why = service.describe_service()
+        guarantees, capabilities = service.describe_service_metadata()
+        if i:
+            out += b","
+        out += b'{"contract":'
+        _esc(out, contract)
+        out += b',"readiness":"ready","why":' if ready else b',"readiness":"not_ready","why":'
+        _esc(out, "" if ready else why)
+        out += b',"guarantees":['
+        for j, guarantee in enumerate(guarantees or []):
+            if j:
+                out += b","
+            _esc(out, guarantee)
+        out += b'],"capabilities":{'
+        for j, key in enumerate(sorted(capabilities or {}, key=lambda k: k.encode("utf-8"))):
+            if j:
+                out += b","
+            _esc(out, key)
+            out += b":"
+            _esc(out, capabilities[key])
+        out += b"}}"
+    out += b"]}}"
+    return _service_reply(request, bytes(out))
+
+
+def serve_endpoint(frame, program, version, *services, closed=None):
+    """Answer one request-response frame for an endpoint hosting services,
+    each a generated dispatcher of any package. An abstraction.facade/endpoint@1
+    Describe frame lists them in the order given, with program and version as
+    the provider's own display name and version, never authority. Any other
+    frame goes to the dispatcher of the service it names; a frame naming none
+    reads unknown_service, and a service that takes only one-way frames reads
+    wrong_mode. A malformed envelope raises Refusal or DispatchError. closed,
+    a threading.Event the receiver sets when the caller's connection closes,
+    reaches each dispatcher that takes it (CallContext)."""
+    request = _service_payload(frame)
+    if request.service == "abstraction.facade/endpoint@1":
+        return _describe_endpoint(request, program, version, services)
+    for service in services:
+        if service.service_contract() != request.service:
+            continue
+        exchange = getattr(service, "exchange_frame", None)
+        if exchange is None:
+            return _service_reply(request, "", DispatchError("wrong_mode"))
+        if closed is not None:
+            import inspect
+            try:
+                takes = "closed" in inspect.signature(exchange).parameters
+            except (TypeError, ValueError):
+                takes = False
+            if takes:
+                return exchange(frame, closed=closed)
+        return exchange(frame)
+    return _service_reply(request, "", DispatchError("unknown_service"))
+
 _SERVICE_RECORDS = {
     "Resource": (Resource, [("handle", "string", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ("verification", "enum", "never"), ]),
     "OpenResult": (OpenResult, [("outcome", "enum", "never"), ("resource", "Resource", "absent"), ]),
     "Chunk": (Chunk, [("offset", "i64", "never"), ("total", "i64", "never"), ("data", "binary", "never"), ("eof", "bool", "never"), ]),
     "ReadResult": (ReadResult, [("outcome", "enum", "never"), ("chunk", "Chunk", "absent"), ]),
     "CloseResult": (CloseResult, [("outcome", "enum", "never"), ]),
+    "MissingResult": (MissingResult, [("outcome", "enum", "never"), ("missing", "list<string>", "never"), ]),
     "Upload": (Upload, [("handle", "string", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ("received", "i64", "never"), ]),
     "Stored": (Stored, [("digest", "string", "never"), ("size", "i64", "never"), ("evidence", "enum", "never"), ]),
     "BeginResult": (BeginResult, [("outcome", "enum", "never"), ("upload", "Upload", "absent"), ("stored", "Stored", "absent"), ("limit", "i64", "never"), ]),
     "AppendResult": (AppendResult, [("outcome", "enum", "never"), ("received", "i64", "never"), ]),
     "CommitResult": (CommitResult, [("outcome", "enum", "never"), ("stored", "Stored", "absent"), ("received", "i64", "never"), ]),
     "AbortResult": (AbortResult, [("outcome", "enum", "never"), ]),
+    "WriterUsage": (WriterUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("used", "i64", "never"), ("budget", "i64", "absent"), ]),
+    "WriterUsageResult": (WriterUsageResult, [("outcome", "enum", "never"), ("usage", "WriterUsage", "absent"), ]),
     "Change": (Change, [("sequence", "i64", "never"), ("kind", "enum", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ]),
     "ChangePage": (ChangePage, [("outcome", "enum", "never"), ("changes", "list<Change>", "never"), ("next", "string", "never"), ("at_end", "bool", "never"), ]),
     "ListedObject": (ListedObject, [("digest", "string", "never"), ("size", "i64", "never"), ]),
@@ -8161,16 +9342,21 @@ _SERVICE_RECORDS = {
     "ObjectHolders": (ObjectHolders, [("object", "Object", "never"), ("store", "string", "never"), ("holds", "list<Hold>", "never"), ]),
     "InventoryPage": (InventoryPage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ("grace_ms", "i64", "never"), ("audit_retention_ms", "i64", "never"), ]),
     "RemoveResult": (RemoveResult, [("outcome", "enum", "never"), ("holders", "list<Holder>", "never"), ]),
+    "ApplicationUsage": (ApplicationUsage, [("holder", "Holder", "never"), ("bytes", "i64", "never"), ("count", "i64", "never"), ]),
+    "StoreUsage": (StoreUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("applications", "list<ApplicationUsage>", "never"), ("unattributed", "i64", "never"), ("budget", "i64", "absent"), ]),
+    "StoreUsageResult": (StoreUsageResult, [("outcome", "enum", "never"), ("usage", "StoreUsage", "absent"), ]),
     "SourceDescription": (SourceDescription, [("outcome", "enum", "never"), ("name", "string", "never"), ("stores", "list<Store>", "never"), ("schemes", "list<string>", "never"), ("capabilities", "list<string>", "never"), ]),
     "SourceChange": (SourceChange, [("sequence", "i64", "never"), ("kind", "enum", "never"), ("target", "string", "never"), ("hold", "Hold", "absent"), ("store", "Store", "absent"), ]),
     "SourcePage": (SourcePage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("changes", "list<SourceChange>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ]),
     "OAContentReaderOpenArguments": (_ContentReaderOpenArguments, [("digest", "string", "never"), ]),
     "OAContentReaderReadArguments": (_ContentReaderReadArguments, [("handle", "string", "never"), ("offset", "i64", "never"), ("max_bytes", "i64", "never"), ]),
     "OAContentReaderCloseArguments": (_ContentReaderCloseArguments, [("handle", "string", "never"), ]),
+    "OAContentReaderMissingArguments": (_ContentReaderMissingArguments, [("digests", "list<string>", "never"), ]),
     "OAContentWriterBeginArguments": (_ContentWriterBeginArguments, [("request", "string", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ]),
     "OAContentWriterAppendArguments": (_ContentWriterAppendArguments, [("handle", "string", "never"), ("offset", "i64", "never"), ("data", "binary", "never"), ]),
     "OAContentWriterCommitArguments": (_ContentWriterCommitArguments, [("handle", "string", "never"), ]),
     "OAContentWriterAbortArguments": (_ContentWriterAbortArguments, [("handle", "string", "never"), ]),
+    "OAContentWriterUsageArguments": (_ContentWriterUsageArguments, []),
     "OAContentChangesObserveArguments": (_ContentChangesObserveArguments, [("cursor", "string", "never"), ("max_changes", "i64", "never"), ("wait_ms", "i64", "never"), ]),
     "OAContentChangesListArguments": (_ContentChangesListArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAHoldsHoldArguments": (_HoldsHoldArguments, [("request", "string", "never"), ("target", "string", "never"), ("purpose", "string", "never"), ("lifetime", "enum", "never"), ("lease_ms", "i64", "never"), ]),
@@ -8184,21 +9370,24 @@ _SERVICE_RECORDS = {
     "OAInventoryUnheldArguments": (_InventoryUnheldArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAInventoryFindArguments": (_InventoryFindArguments, [("digest", "string", "never"), ]),
     "OAContentRemoverRemoveArguments": (_ContentRemoverRemoveArguments, [("target", "string", "never"), ]),
+    "OAContentRemoverUsageArguments": (_ContentRemoverUsageArguments, []),
     "OAInventorySourceDescribeArguments": (_InventorySourceDescribeArguments, []),
     "OAInventorySourceSnapshotArguments": (_InventorySourceSnapshotArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAInventorySourceObserveArguments": (_InventorySourceObserveArguments, [("cursor", "string", "never"), ("max_changes", "i64", "never"), ("wait_ms", "i64", "never"), ]),
     "OAInventorySourceVerifyArguments": (_InventorySourceVerifyArguments, [("target", "string", "never"), ]),
     "OAInventorySourceRemoveArguments": (_InventorySourceRemoveArguments, [("target", "string", "never"), ]),
-    "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ]),
+    "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ("timeout_ms", "i64", "absent"), ]),
     "OAServiceReply": (_ServiceReply, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("ok", "bool", "never"), ("payload", "json", "never"), ]),
     "OAServiceError": (_ServiceError, [("code", "string", "never"), ("message", "string", "never"), ]),
     "OAContentReaderOpenResult": (_ContentReaderOpenResult, [("value", "OpenResult", "never"), ]),
     "OAContentReaderReadResult": (_ContentReaderReadResult, [("value", "ReadResult", "never"), ]),
     "OAContentReaderCloseResult": (_ContentReaderCloseResult, [("value", "CloseResult", "never"), ]),
+    "OAContentReaderMissingResult": (_ContentReaderMissingResult, [("value", "MissingResult", "never"), ]),
     "OAContentWriterBeginResult": (_ContentWriterBeginResult, [("value", "BeginResult", "never"), ]),
     "OAContentWriterAppendResult": (_ContentWriterAppendResult, [("value", "AppendResult", "never"), ]),
     "OAContentWriterCommitResult": (_ContentWriterCommitResult, [("value", "CommitResult", "never"), ]),
     "OAContentWriterAbortResult": (_ContentWriterAbortResult, [("value", "AbortResult", "never"), ]),
+    "OAContentWriterUsageResult": (_ContentWriterUsageResult, [("value", "WriterUsageResult", "never"), ]),
     "OAContentChangesObserveResult": (_ContentChangesObserveResult, [("value", "ChangePage", "never"), ]),
     "OAContentChangesListResult": (_ContentChangesListResult, [("value", "ListingPage", "never"), ]),
     "OAHoldsHoldResult": (_HoldsHoldResult, [("value", "HoldResult", "never"), ]),
@@ -8212,6 +9401,7 @@ _SERVICE_RECORDS = {
     "OAInventoryUnheldResult": (_InventoryUnheldResult, [("value", "InventoryPage", "never"), ]),
     "OAInventoryFindResult": (_InventoryFindResult, [("value", "InventoryPage", "never"), ]),
     "OAContentRemoverRemoveResult": (_ContentRemoverRemoveResult, [("value", "RemoveResult", "never"), ]),
+    "OAContentRemoverUsageResult": (_ContentRemoverUsageResult, [("value", "StoreUsageResult", "never"), ]),
     "OAInventorySourceDescribeResult": (_InventorySourceDescribeResult, [("value", "SourceDescription", "never"), ]),
     "OAInventorySourceSnapshotResult": (_InventorySourceSnapshotResult, [("value", "SourcePage", "never"), ]),
     "OAInventorySourceObserveResult": (_InventorySourceObserveResult, [("value", "SourcePage", "never"), ]),
@@ -8245,6 +9435,16 @@ class ContentReader:
         Provider shutdown closes all owned resources."""
         raise NotImplementedError
 
+    def missing(self, digests: list[str]) -> MissingResult:
+        """Which of up to 256 canonical digests the store lacks. Each digest is
+        decided under the read policy Open uses, before any lookup; a digest the
+        caller may not read is reported missing, so the answer reveals nothing
+        the caller cannot read. forbidden when the caller may read none of them;
+        unavailable when a decision cannot be made; invalid when a digest is not
+        canonical. Opens no resource and takes no resource slot. An earlier
+        content-reader@1 returns unknown_method."""
+        raise NotImplementedError
+
 
 class ContentReaderClient(ContentReader):
     """Calls abstraction.storage/content-reader@1 through a transport that exchanges frames."""
@@ -8258,8 +9458,7 @@ class ContentReaderClient(ContentReader):
         _args.digest = digest
         _arguments = _service_encode(_write_oa_content_reader_open_arguments, _args, 1)
         _service_decode(_read_oa_content_reader_open_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-reader@1", "Open", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-reader@1", "Open")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-reader@1", "Open", _arguments), "abstraction.storage/content-reader@1", "Open")
         _result = _service_decode(_read_oa_content_reader_open_result, _payload, 1)
         if (_result.value.outcome == "opened") != (_result.value.resource is not None):
             raise ServiceError("invalid_result", "")
@@ -8275,8 +9474,7 @@ class ContentReaderClient(ContentReader):
         _args.max_bytes = max_bytes
         _arguments = _service_encode(_write_oa_content_reader_read_arguments, _args, 1)
         _service_decode(_read_oa_content_reader_read_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-reader@1", "Read", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-reader@1", "Read")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-reader@1", "Read", _arguments), "abstraction.storage/content-reader@1", "Read")
         _result = _service_decode(_read_oa_content_reader_read_result, _payload, 1)
         if (_result.value.outcome == "data") != (_result.value.chunk is not None):
             raise ServiceError("invalid_result", "")
@@ -8288,10 +9486,143 @@ class ContentReaderClient(ContentReader):
         _args.handle = handle
         _arguments = _service_encode(_write_oa_content_reader_close_arguments, _args, 1)
         _service_decode(_read_oa_content_reader_close_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-reader@1", "Close", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-reader@1", "Close")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-reader@1", "Close", _arguments), "abstraction.storage/content-reader@1", "Close")
         _result = _service_decode(_read_oa_content_reader_close_result, _payload, 1)
         return _result.value
+
+    def missing(self, digests: list[str]) -> MissingResult:
+        _service_check("list<string>", digests)
+        _args = _ContentReaderMissingArguments()
+        _args.digests = digests
+        _arguments = _service_encode(_write_oa_content_reader_missing_arguments, _args, 1)
+        _service_decode(_read_oa_content_reader_missing_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-reader@1", "Missing", _arguments), "abstraction.storage/content-reader@1", "Missing")
+        _result = _service_decode(_read_oa_content_reader_missing_result, _payload, 1)
+        return _result.value
+
+
+class ContentReaderDispatcher:
+    """Answers abstraction.storage/content-reader@1 frames with handler, an object with ContentReader's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/content-reader@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/content-reader@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/content-reader@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/content-reader@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Open":
+            raise DispatchError("wrong_mode")
+        if request.method == "Read":
+            raise DispatchError("wrong_mode")
+        if request.method == "Close":
+            raise DispatchError("wrong_mode")
+        if request.method == "Missing":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/content-reader@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Open":
+                args = _service_decode(_read_oa_content_reader_open_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_open(args))
+            if request.method == "Read":
+                args = _service_decode(_read_oa_content_reader_read_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_read(args))
+            if request.method == "Close":
+                args = _service_decode(_read_oa_content_reader_close_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_close(args))
+            if request.method == "Missing":
+                args = _service_decode(_read_oa_content_reader_missing_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_missing(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_open(self, args):
+        try:
+            result = self.handler.open(args.digest)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-reader@1", "Open")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentReaderOpenResult, _write_oa_content_reader_open_result, _read_oa_content_reader_open_result, "OpenResult", result)
+        if (result.outcome == "opened") != (result.resource is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+    def _invoke_read(self, args):
+        try:
+            result = self.handler.read(args.handle, args.offset, args.max_bytes)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-reader@1", "Read")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentReaderReadResult, _write_oa_content_reader_read_result, _read_oa_content_reader_read_result, "ReadResult", result)
+        if (result.outcome == "data") != (result.chunk is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+    def _invoke_close(self, args):
+        try:
+            result = self.handler.close(args.handle)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-reader@1", "Close")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentReaderCloseResult, _write_oa_content_reader_close_result, _read_oa_content_reader_close_result, "CloseResult", result)
+        return payload
+
+    def _invoke_missing(self, args):
+        try:
+            result = self.handler.missing(args.digests)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-reader@1", "Missing")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentReaderMissingResult, _write_oa_content_reader_missing_result, _read_oa_content_reader_missing_result, "MissingResult", result)
+        return payload
 
 
 class ContentWriter:
@@ -8332,6 +9663,13 @@ class ContentWriter:
         authorization revocation."""
         raise NotImplementedError
 
+    def usage(self) -> WriterUsageResult:
+        """The bound calling program's own room: the volume's free bytes and floor,
+        its used bytes and its budget. A Begin refused exhausted for space or
+        budget is explained here (STO-W14, STO-W15). An earlier content-writer@1
+        returns unknown_method."""
+        raise NotImplementedError
+
 
 class ContentWriterClient(ContentWriter):
     """Calls abstraction.storage/content-writer@1 through a transport that exchanges frames."""
@@ -8349,8 +9687,7 @@ class ContentWriterClient(ContentWriter):
         _args.size = size
         _arguments = _service_encode(_write_oa_content_writer_begin_arguments, _args, 1)
         _service_decode(_read_oa_content_writer_begin_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-writer@1", "Begin", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-writer@1", "Begin")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-writer@1", "Begin", _arguments), "abstraction.storage/content-writer@1", "Begin")
         _result = _service_decode(_read_oa_content_writer_begin_result, _payload, 1)
         if (_result.value.outcome == "started") != (_result.value.upload is not None):
             raise ServiceError("invalid_result", "")
@@ -8366,8 +9703,7 @@ class ContentWriterClient(ContentWriter):
         _args.data = data
         _arguments = _service_encode(_write_oa_content_writer_append_arguments, _args, 1)
         _service_decode(_read_oa_content_writer_append_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-writer@1", "Append", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-writer@1", "Append")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-writer@1", "Append", _arguments), "abstraction.storage/content-writer@1", "Append")
         _result = _service_decode(_read_oa_content_writer_append_result, _payload, 1)
         return _result.value
 
@@ -8377,8 +9713,7 @@ class ContentWriterClient(ContentWriter):
         _args.handle = handle
         _arguments = _service_encode(_write_oa_content_writer_commit_arguments, _args, 1)
         _service_decode(_read_oa_content_writer_commit_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-writer@1", "Commit", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-writer@1", "Commit")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-writer@1", "Commit", _arguments), "abstraction.storage/content-writer@1", "Commit")
         _result = _service_decode(_read_oa_content_writer_commit_result, _payload, 1)
         if (_result.value.outcome == "committed") != (_result.value.stored is not None):
             raise ServiceError("invalid_result", "")
@@ -8390,10 +9725,161 @@ class ContentWriterClient(ContentWriter):
         _args.handle = handle
         _arguments = _service_encode(_write_oa_content_writer_abort_arguments, _args, 1)
         _service_decode(_read_oa_content_writer_abort_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-writer@1", "Abort", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-writer@1", "Abort")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-writer@1", "Abort", _arguments), "abstraction.storage/content-writer@1", "Abort")
         _result = _service_decode(_read_oa_content_writer_abort_result, _payload, 1)
         return _result.value
+
+    def usage(self) -> WriterUsageResult:
+        _args = _ContentWriterUsageArguments()
+        _arguments = _service_encode(_write_oa_content_writer_usage_arguments, _args, 1)
+        _service_decode(_read_oa_content_writer_usage_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-writer@1", "Usage", _arguments), "abstraction.storage/content-writer@1", "Usage")
+        _result = _service_decode(_read_oa_content_writer_usage_result, _payload, 1)
+        if (_result.value.outcome == "available") != (_result.value.usage is not None):
+            raise ServiceError("invalid_result", "")
+        return _result.value
+
+
+class ContentWriterDispatcher:
+    """Answers abstraction.storage/content-writer@1 frames with handler, an object with ContentWriter's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/content-writer@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/content-writer@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/content-writer@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/content-writer@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Begin":
+            raise DispatchError("wrong_mode")
+        if request.method == "Append":
+            raise DispatchError("wrong_mode")
+        if request.method == "Commit":
+            raise DispatchError("wrong_mode")
+        if request.method == "Abort":
+            raise DispatchError("wrong_mode")
+        if request.method == "Usage":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/content-writer@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Begin":
+                args = _service_decode(_read_oa_content_writer_begin_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_begin(args))
+            if request.method == "Append":
+                args = _service_decode(_read_oa_content_writer_append_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_append(args))
+            if request.method == "Commit":
+                args = _service_decode(_read_oa_content_writer_commit_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_commit(args))
+            if request.method == "Abort":
+                args = _service_decode(_read_oa_content_writer_abort_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_abort(args))
+            if request.method == "Usage":
+                args = _service_decode(_read_oa_content_writer_usage_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_usage(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_begin(self, args):
+        try:
+            result = self.handler.begin(args.request, args.digest, args.size)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-writer@1", "Begin")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentWriterBeginResult, _write_oa_content_writer_begin_result, _read_oa_content_writer_begin_result, "BeginResult", result)
+        if (result.outcome == "started") != (result.upload is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+    def _invoke_append(self, args):
+        try:
+            result = self.handler.append(args.handle, args.offset, args.data)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-writer@1", "Append")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentWriterAppendResult, _write_oa_content_writer_append_result, _read_oa_content_writer_append_result, "AppendResult", result)
+        return payload
+
+    def _invoke_commit(self, args):
+        try:
+            result = self.handler.commit(args.handle)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-writer@1", "Commit")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentWriterCommitResult, _write_oa_content_writer_commit_result, _read_oa_content_writer_commit_result, "CommitResult", result)
+        if (result.outcome == "committed") != (result.stored is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
+
+    def _invoke_abort(self, args):
+        try:
+            result = self.handler.abort(args.handle)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-writer@1", "Abort")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentWriterAbortResult, _write_oa_content_writer_abort_result, _read_oa_content_writer_abort_result, "AbortResult", result)
+        return payload
+
+    def _invoke_usage(self, args):
+        try:
+            result = self.handler.usage()
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-writer@1", "Usage")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentWriterUsageResult, _write_oa_content_writer_usage_result, _read_oa_content_writer_usage_result, "WriterUsageResult", result)
+        if (result.outcome == "available") != (result.usage is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
 
 
 class ContentChanges:
@@ -8443,8 +9929,7 @@ class ContentChangesClient(ContentChanges):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_content_changes_observe_arguments, _args, 1)
         _service_decode(_read_oa_content_changes_observe_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-changes@1", "Observe", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-changes@1", "Observe")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-changes@1", "Observe", _arguments), "abstraction.storage/content-changes@1", "Observe")
         _result = _service_decode(_read_oa_content_changes_observe_result, _payload, 1)
         return _result.value
 
@@ -8456,10 +9941,97 @@ class ContentChangesClient(ContentChanges):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_content_changes_list_arguments, _args, 1)
         _service_decode(_read_oa_content_changes_list_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-changes@1", "List", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-changes@1", "List")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-changes@1", "List", _arguments), "abstraction.storage/content-changes@1", "List")
         _result = _service_decode(_read_oa_content_changes_list_result, _payload, 1)
         return _result.value
+
+
+class ContentChangesDispatcher:
+    """Answers abstraction.storage/content-changes@1 frames with handler, an object with ContentChanges's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/content-changes@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/content-changes@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/content-changes@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/content-changes@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Observe":
+            raise DispatchError("wrong_mode")
+        if request.method == "List":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/content-changes@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Observe":
+                args = _service_decode(_read_oa_content_changes_observe_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_observe(args))
+            if request.method == "List":
+                args = _service_decode(_read_oa_content_changes_list_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_observe(self, args):
+        try:
+            result = self.handler.observe(args.cursor, args.max_changes, args.wait_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-changes@1", "Observe")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentChangesObserveResult, _write_oa_content_changes_observe_result, _read_oa_content_changes_observe_result, "ChangePage", result)
+        return payload
+
+    def _invoke_list(self, args):
+        try:
+            result = self.handler.list(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-changes@1", "List")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentChangesListResult, _write_oa_content_changes_list_result, _read_oa_content_changes_list_result, "ListingPage", result)
+        return payload
 
 
 class Holds:
@@ -8510,8 +10082,7 @@ class HoldsClient(Holds):
         _args.lease_ms = lease_ms
         _arguments = _service_encode(_write_oa_holds_hold_arguments, _args, 1)
         _service_decode(_read_oa_holds_hold_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/holds@1", "Hold", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/holds@1", "Hold")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/holds@1", "Hold", _arguments), "abstraction.storage/holds@1", "Hold")
         _result = _service_decode(_read_oa_holds_hold_result, _payload, 1)
         return _result.value
 
@@ -8521,8 +10092,7 @@ class HoldsClient(Holds):
         _args.hold = hold
         _arguments = _service_encode(_write_oa_holds_release_arguments, _args, 1)
         _service_decode(_read_oa_holds_release_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/holds@1", "Release", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/holds@1", "Release")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/holds@1", "Release", _arguments), "abstraction.storage/holds@1", "Release")
         _result = _service_decode(_read_oa_holds_release_result, _payload, 1)
         return _result.value
 
@@ -8534,10 +10104,113 @@ class HoldsClient(Holds):
         _args.lease_ms = lease_ms
         _arguments = _service_encode(_write_oa_holds_renew_arguments, _args, 1)
         _service_decode(_read_oa_holds_renew_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/holds@1", "Renew", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/holds@1", "Renew")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/holds@1", "Renew", _arguments), "abstraction.storage/holds@1", "Renew")
         _result = _service_decode(_read_oa_holds_renew_result, _payload, 1)
         return _result.value
+
+
+class HoldsDispatcher:
+    """Answers abstraction.storage/holds@1 frames with handler, an object with Holds's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/holds@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/holds@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/holds@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/holds@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Hold":
+            raise DispatchError("wrong_mode")
+        if request.method == "Release":
+            raise DispatchError("wrong_mode")
+        if request.method == "Renew":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/holds@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Hold":
+                args = _service_decode(_read_oa_holds_hold_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_hold(args))
+            if request.method == "Release":
+                args = _service_decode(_read_oa_holds_release_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_release(args))
+            if request.method == "Renew":
+                args = _service_decode(_read_oa_holds_renew_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_renew(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_hold(self, args):
+        try:
+            result = self.handler.hold(args.request, args.target, args.purpose, args.lifetime, args.lease_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/holds@1", "Hold")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HoldsHoldResult, _write_oa_holds_hold_result, _read_oa_holds_hold_result, "HoldResult", result)
+        return payload
+
+    def _invoke_release(self, args):
+        try:
+            result = self.handler.release(args.hold)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/holds@1", "Release")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HoldsReleaseResult, _write_oa_holds_release_result, _read_oa_holds_release_result, "ReleaseResult", result)
+        return payload
+
+    def _invoke_renew(self, args):
+        try:
+            result = self.handler.renew(args.hold, args.lease_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/holds@1", "Renew")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_HoldsRenewResult, _write_oa_holds_renew_result, _read_oa_holds_renew_result, "RenewResult", result)
+        return payload
 
 
 class Manifests:
@@ -8572,8 +10245,7 @@ class ManifestsClient(Manifests):
         _args.id = id
         _arguments = _service_encode(_write_oa_manifests_describe_arguments, _args, 1)
         _service_decode(_read_oa_manifests_describe_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/manifests@1", "Describe", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/manifests@1", "Describe")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/manifests@1", "Describe", _arguments), "abstraction.storage/manifests@1", "Describe")
         _result = _service_decode(_read_oa_manifests_describe_result, _payload, 1)
         return _result.value
 
@@ -8585,10 +10257,97 @@ class ManifestsClient(Manifests):
         _args.manifest = manifest
         _arguments = _service_encode(_write_oa_manifests_publish_arguments, _args, 1)
         _service_decode(_read_oa_manifests_publish_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/manifests@1", "Publish", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/manifests@1", "Publish")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/manifests@1", "Publish", _arguments), "abstraction.storage/manifests@1", "Publish")
         _result = _service_decode(_read_oa_manifests_publish_result, _payload, 1)
         return _result.value
+
+
+class ManifestsDispatcher:
+    """Answers abstraction.storage/manifests@1 frames with handler, an object with Manifests's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/manifests@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/manifests@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/manifests@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/manifests@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Describe":
+            raise DispatchError("wrong_mode")
+        if request.method == "Publish":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/manifests@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Describe":
+                args = _service_decode(_read_oa_manifests_describe_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_describe(args))
+            if request.method == "Publish":
+                args = _service_decode(_read_oa_manifests_publish_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_publish(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_describe(self, args):
+        try:
+            result = self.handler.describe(args.id)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/manifests@1", "Describe")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManifestsDescribeResult, _write_oa_manifests_describe_result, _read_oa_manifests_describe_result, "DescribeResult", result)
+        return payload
+
+    def _invoke_publish(self, args):
+        try:
+            result = self.handler.publish(args.request, args.manifest)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/manifests@1", "Publish")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ManifestsPublishResult, _write_oa_manifests_publish_result, _read_oa_manifests_publish_result, "PublishResult", result)
+        return payload
 
 
 class Inventory:
@@ -8649,8 +10408,7 @@ class InventoryClient(Inventory):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_inventory_list_arguments, _args, 1)
         _service_decode(_read_oa_inventory_list_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory@1", "List", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory@1", "List")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "List", _arguments), "abstraction.storage/inventory@1", "List")
         _result = _service_decode(_read_oa_inventory_list_result, _payload, 1)
         return _result.value
 
@@ -8664,8 +10422,7 @@ class InventoryClient(Inventory):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_inventory_list_store_arguments, _args, 1)
         _service_decode(_read_oa_inventory_list_store_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory@1", "ListStore", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory@1", "ListStore")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "ListStore", _arguments), "abstraction.storage/inventory@1", "ListStore")
         _result = _service_decode(_read_oa_inventory_list_store_result, _payload, 1)
         return _result.value
 
@@ -8675,8 +10432,7 @@ class InventoryClient(Inventory):
         _args.target = target
         _arguments = _service_encode(_write_oa_inventory_holders_arguments, _args, 1)
         _service_decode(_read_oa_inventory_holders_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory@1", "Holders", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory@1", "Holders")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "Holders", _arguments), "abstraction.storage/inventory@1", "Holders")
         _result = _service_decode(_read_oa_inventory_holders_result, _payload, 1)
         return _result.value
 
@@ -8688,8 +10444,7 @@ class InventoryClient(Inventory):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_inventory_unheld_arguments, _args, 1)
         _service_decode(_read_oa_inventory_unheld_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory@1", "Unheld", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory@1", "Unheld")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "Unheld", _arguments), "abstraction.storage/inventory@1", "Unheld")
         _result = _service_decode(_read_oa_inventory_unheld_result, _payload, 1)
         return _result.value
 
@@ -8699,10 +10454,145 @@ class InventoryClient(Inventory):
         _args.digest = digest
         _arguments = _service_encode(_write_oa_inventory_find_arguments, _args, 1)
         _service_decode(_read_oa_inventory_find_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory@1", "Find", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory@1", "Find")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "Find", _arguments), "abstraction.storage/inventory@1", "Find")
         _result = _service_decode(_read_oa_inventory_find_result, _payload, 1)
         return _result.value
+
+
+class InventoryDispatcher:
+    """Answers abstraction.storage/inventory@1 frames with handler, an object with Inventory's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/inventory@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/inventory@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/inventory@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/inventory@1":
+            raise DispatchError("unknown_service")
+        if request.method == "List":
+            raise DispatchError("wrong_mode")
+        if request.method == "ListStore":
+            raise DispatchError("wrong_mode")
+        if request.method == "Holders":
+            raise DispatchError("wrong_mode")
+        if request.method == "Unheld":
+            raise DispatchError("wrong_mode")
+        if request.method == "Find":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/inventory@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "List":
+                args = _service_decode(_read_oa_inventory_list_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list(args))
+            if request.method == "ListStore":
+                args = _service_decode(_read_oa_inventory_list_store_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list_store(args))
+            if request.method == "Holders":
+                args = _service_decode(_read_oa_inventory_holders_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_holders(args))
+            if request.method == "Unheld":
+                args = _service_decode(_read_oa_inventory_unheld_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_unheld(args))
+            if request.method == "Find":
+                args = _service_decode(_read_oa_inventory_find_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_find(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_list(self, args):
+        try:
+            result = self.handler.list(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "List")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryListResult, _write_oa_inventory_list_result, _read_oa_inventory_list_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_list_store(self, args):
+        try:
+            result = self.handler.list_store(args.store, args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "ListStore")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryListStoreResult, _write_oa_inventory_list_store_result, _read_oa_inventory_list_store_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_holders(self, args):
+        try:
+            result = self.handler.holders(args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "Holders")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryHoldersResult, _write_oa_inventory_holders_result, _read_oa_inventory_holders_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_unheld(self, args):
+        try:
+            result = self.handler.unheld(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "Unheld")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryUnheldResult, _write_oa_inventory_unheld_result, _read_oa_inventory_unheld_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_find(self, args):
+        try:
+            result = self.handler.find(args.digest)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "Find")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryFindResult, _write_oa_inventory_find_result, _read_oa_inventory_find_result, "InventoryPage", result)
+        return payload
 
 
 class ContentRemover:
@@ -8713,6 +10603,13 @@ class ContentRemover:
         store:<name>. A target only observed holds ever named is removable after
         a recorded asks answer. A target in a store whose source does not list
         remove among its capabilities is unsupported."""
+        raise NotImplementedError
+
+    def usage(self) -> StoreUsageResult:
+        """Per-program usage of the service's own store, under the operator
+        admission that lists removal candidates (STO-W16). Reading usage removes
+        nothing and asks nothing. An earlier content-remover@1 returns
+        unknown_method."""
         raise NotImplementedError
 
 
@@ -8728,10 +10625,109 @@ class ContentRemoverClient(ContentRemover):
         _args.target = target
         _arguments = _service_encode(_write_oa_content_remover_remove_arguments, _args, 1)
         _service_decode(_read_oa_content_remover_remove_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/content-remover@1", "Remove", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/content-remover@1", "Remove")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-remover@1", "Remove", _arguments), "abstraction.storage/content-remover@1", "Remove")
         _result = _service_decode(_read_oa_content_remover_remove_result, _payload, 1)
         return _result.value
+
+    def usage(self) -> StoreUsageResult:
+        _args = _ContentRemoverUsageArguments()
+        _arguments = _service_encode(_write_oa_content_remover_usage_arguments, _args, 1)
+        _service_decode(_read_oa_content_remover_usage_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-remover@1", "Usage", _arguments), "abstraction.storage/content-remover@1", "Usage")
+        _result = _service_decode(_read_oa_content_remover_usage_result, _payload, 1)
+        if (_result.value.outcome == "available") != (_result.value.usage is not None):
+            raise ServiceError("invalid_result", "")
+        return _result.value
+
+
+class ContentRemoverDispatcher:
+    """Answers abstraction.storage/content-remover@1 frames with handler, an object with ContentRemover's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/content-remover@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/content-remover@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/content-remover@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/content-remover@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Remove":
+            raise DispatchError("wrong_mode")
+        if request.method == "Usage":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/content-remover@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Remove":
+                args = _service_decode(_read_oa_content_remover_remove_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_remove(args))
+            if request.method == "Usage":
+                args = _service_decode(_read_oa_content_remover_usage_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_usage(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_remove(self, args):
+        try:
+            result = self.handler.remove(args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-remover@1", "Remove")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentRemoverRemoveResult, _write_oa_content_remover_remove_result, _read_oa_content_remover_remove_result, "RemoveResult", result)
+        return payload
+
+    def _invoke_usage(self, args):
+        try:
+            result = self.handler.usage()
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/content-remover@1", "Usage")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_ContentRemoverUsageResult, _write_oa_content_remover_usage_result, _read_oa_content_remover_usage_result, "StoreUsageResult", result)
+        if (result.outcome == "available") != (result.usage is not None):
+            raise ServiceError("invalid_result", "")
+        return payload
 
 
 class InventorySource:
@@ -8781,8 +10777,7 @@ class InventorySourceClient(InventorySource):
         _args = _InventorySourceDescribeArguments()
         _arguments = _service_encode(_write_oa_inventory_source_describe_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_describe_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory-source@1", "Describe", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory-source@1", "Describe")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Describe", _arguments), "abstraction.storage/inventory-source@1", "Describe")
         _result = _service_decode(_read_oa_inventory_source_describe_result, _payload, 1)
         return _result.value
 
@@ -8794,8 +10789,7 @@ class InventorySourceClient(InventorySource):
         _args.limit = limit
         _arguments = _service_encode(_write_oa_inventory_source_snapshot_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_snapshot_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory-source@1", "Snapshot", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory-source@1", "Snapshot")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Snapshot", _arguments), "abstraction.storage/inventory-source@1", "Snapshot")
         _result = _service_decode(_read_oa_inventory_source_snapshot_result, _payload, 1)
         return _result.value
 
@@ -8809,8 +10803,7 @@ class InventorySourceClient(InventorySource):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_inventory_source_observe_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_observe_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory-source@1", "Observe", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory-source@1", "Observe")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Observe", _arguments), "abstraction.storage/inventory-source@1", "Observe")
         _result = _service_decode(_read_oa_inventory_source_observe_result, _payload, 1)
         return _result.value
 
@@ -8820,8 +10813,7 @@ class InventorySourceClient(InventorySource):
         _args.target = target
         _arguments = _service_encode(_write_oa_inventory_source_verify_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_verify_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory-source@1", "Verify", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory-source@1", "Verify")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Verify", _arguments), "abstraction.storage/inventory-source@1", "Verify")
         _result = _service_decode(_read_oa_inventory_source_verify_result, _payload, 1)
         return _result.value
 
@@ -8831,10 +10823,155 @@ class InventorySourceClient(InventorySource):
         _args.target = target
         _arguments = _service_encode(_write_oa_inventory_source_remove_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_remove_arguments, _arguments, 1)
-        _request = _service_request("abstraction.storage/inventory-source@1", "Remove", _arguments)
-        _payload = _service_response(self._transport.exchange_frame(_request), "abstraction.storage/inventory-source@1", "Remove")
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Remove", _arguments), "abstraction.storage/inventory-source@1", "Remove")
         _result = _service_decode(_read_oa_inventory_source_remove_result, _payload, 1)
         return _result.value
+
+
+class InventorySourceDispatcher:
+    """Answers abstraction.storage/inventory-source@1 frames with handler, an object with InventorySource's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/inventory-source@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/inventory-source@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/inventory-source@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/inventory-source@1":
+            raise DispatchError("unknown_service")
+        if request.method == "Describe":
+            raise DispatchError("wrong_mode")
+        if request.method == "Snapshot":
+            raise DispatchError("wrong_mode")
+        if request.method == "Observe":
+            raise DispatchError("wrong_mode")
+        if request.method == "Verify":
+            raise DispatchError("wrong_mode")
+        if request.method == "Remove":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/inventory-source@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "Describe":
+                args = _service_decode(_read_oa_inventory_source_describe_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_describe(args))
+            if request.method == "Snapshot":
+                args = _service_decode(_read_oa_inventory_source_snapshot_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_snapshot(args))
+            if request.method == "Observe":
+                args = _service_decode(_read_oa_inventory_source_observe_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_observe(args))
+            if request.method == "Verify":
+                args = _service_decode(_read_oa_inventory_source_verify_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_verify(args))
+            if request.method == "Remove":
+                args = _service_decode(_read_oa_inventory_source_remove_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_remove(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_describe(self, args):
+        try:
+            result = self.handler.describe()
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Describe")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceDescribeResult, _write_oa_inventory_source_describe_result, _read_oa_inventory_source_describe_result, "SourceDescription", result)
+        return payload
+
+    def _invoke_snapshot(self, args):
+        try:
+            result = self.handler.snapshot(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Snapshot")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceSnapshotResult, _write_oa_inventory_source_snapshot_result, _read_oa_inventory_source_snapshot_result, "SourcePage", result)
+        return payload
+
+    def _invoke_observe(self, args):
+        try:
+            result = self.handler.observe(args.cursor, args.max_changes, args.wait_ms)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Observe")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceObserveResult, _write_oa_inventory_source_observe_result, _read_oa_inventory_source_observe_result, "SourcePage", result)
+        return payload
+
+    def _invoke_verify(self, args):
+        try:
+            result = self.handler.verify(args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Verify")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceVerifyResult, _write_oa_inventory_source_verify_result, _read_oa_inventory_source_verify_result, "SourcePage", result)
+        return payload
+
+    def _invoke_remove(self, args):
+        try:
+            result = self.handler.remove(args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Remove")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceRemoveResult, _write_oa_inventory_source_remove_result, _read_oa_inventory_source_remove_result, "RemoveResult", result)
+        return payload
+
+
+def new_idempotency_key():
+    """A fresh key for the keyed methods of abstraction.storage/content-writer@1, abstraction.storage/holds@1, abstraction.storage/manifests@1: 32 base64url characters from 24 random bytes.
+
+    Keep the key to retry the same request; a new operation needs a new key."""
+    import base64
+    import secrets
+    nonce = base64.urlsafe_b64encode(secrets.token_bytes(24)).decode("ascii").rstrip("=")
+    return nonce
 
 
 _NAMED_IMPORTED = {}
@@ -8845,12 +10982,15 @@ _NAMED_RECORDS = {
     "Chunk": (Chunk, [("offset", "i64", "never"), ("total", "i64", "never"), ("data", "binary", "never"), ("eof", "bool", "never"), ]),
     "ReadResult": (ReadResult, [("outcome", "enum", "never"), ("chunk", "Chunk", "absent"), ]),
     "CloseResult": (CloseResult, [("outcome", "enum", "never"), ]),
+    "MissingResult": (MissingResult, [("outcome", "enum", "never"), ("missing", "list<string>", "never"), ]),
     "Upload": (Upload, [("handle", "string", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ("received", "i64", "never"), ]),
     "Stored": (Stored, [("digest", "string", "never"), ("size", "i64", "never"), ("evidence", "enum", "never"), ]),
     "BeginResult": (BeginResult, [("outcome", "enum", "never"), ("upload", "Upload", "absent"), ("stored", "Stored", "absent"), ("limit", "i64", "never"), ]),
     "AppendResult": (AppendResult, [("outcome", "enum", "never"), ("received", "i64", "never"), ]),
     "CommitResult": (CommitResult, [("outcome", "enum", "never"), ("stored", "Stored", "absent"), ("received", "i64", "never"), ]),
     "AbortResult": (AbortResult, [("outcome", "enum", "never"), ]),
+    "WriterUsage": (WriterUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("used", "i64", "never"), ("budget", "i64", "absent"), ]),
+    "WriterUsageResult": (WriterUsageResult, [("outcome", "enum", "never"), ("usage", "WriterUsage", "absent"), ]),
     "Change": (Change, [("sequence", "i64", "never"), ("kind", "enum", "never"), ("digest", "string", "never"), ("size", "i64", "never"), ]),
     "ChangePage": (ChangePage, [("outcome", "enum", "never"), ("changes", "list<Change>", "never"), ("next", "string", "never"), ("at_end", "bool", "never"), ]),
     "ListedObject": (ListedObject, [("digest", "string", "never"), ("size", "i64", "never"), ]),
@@ -8874,6 +11014,9 @@ _NAMED_RECORDS = {
     "ObjectHolders": (ObjectHolders, [("object", "Object", "never"), ("store", "string", "never"), ("holds", "list<Hold>", "never"), ]),
     "InventoryPage": (InventoryPage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ("grace_ms", "i64", "never"), ("audit_retention_ms", "i64", "never"), ]),
     "RemoveResult": (RemoveResult, [("outcome", "enum", "never"), ("holders", "list<Holder>", "never"), ]),
+    "ApplicationUsage": (ApplicationUsage, [("holder", "Holder", "never"), ("bytes", "i64", "never"), ("count", "i64", "never"), ]),
+    "StoreUsage": (StoreUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("applications", "list<ApplicationUsage>", "never"), ("unattributed", "i64", "never"), ("budget", "i64", "absent"), ]),
+    "StoreUsageResult": (StoreUsageResult, [("outcome", "enum", "never"), ("usage", "StoreUsage", "absent"), ]),
     "SourceDescription": (SourceDescription, [("outcome", "enum", "never"), ("name", "string", "never"), ("stores", "list<Store>", "never"), ("schemes", "list<string>", "never"), ("capabilities", "list<string>", "never"), ]),
     "SourceChange": (SourceChange, [("sequence", "i64", "never"), ("kind", "enum", "never"), ("target", "string", "never"), ("hold", "Hold", "absent"), ("store", "Store", "absent"), ]),
     "SourcePage": (SourcePage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("changes", "list<SourceChange>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ]),
@@ -8951,6 +11094,10 @@ def _check_close_result(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("CloseResult", v, depth, min(limit, _DEPTH_LIMIT))
 
 
+def _check_missing_result(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("MissingResult", v, depth, min(limit, _DEPTH_LIMIT))
+
+
 def _check_upload(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("Upload", v, depth, min(limit, _DEPTH_LIMIT))
 
@@ -8973,6 +11120,14 @@ def _check_commit_result(v, depth=0, limit=_DEPTH_LIMIT):
 
 def _check_abort_result(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("AbortResult", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_writer_usage(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("WriterUsage", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_writer_usage_result(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("WriterUsageResult", v, depth, min(limit, _DEPTH_LIMIT))
 
 
 def _check_change(v, depth=0, limit=_DEPTH_LIMIT):
@@ -9065,6 +11220,18 @@ def _check_inventory_page(v, depth=0, limit=_DEPTH_LIMIT):
 
 def _check_remove_result(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("RemoveResult", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_application_usage(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("ApplicationUsage", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_store_usage(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("StoreUsage", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_store_usage_result(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("StoreUsageResult", v, depth, min(limit, _DEPTH_LIMIT))
 
 
 def _check_source_description(v, depth=0, limit=_DEPTH_LIMIT):
@@ -9246,6 +11413,41 @@ def encode_close_result(v):
 
 def decode_close_result(data):
     v, n = _decode_close_result_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_missing_result_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_missing_result(r)
+    return v, r.pos
+
+
+def _encode_missing_result_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_missing_result(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_missing_result(out, v, depth)
+    _decode_missing_result_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_missing_result(v):
+    return _encode_missing_result_at(v, 0) + "\n".encode()
+
+
+def decode_missing_result(data):
+    v, n = _decode_missing_result_at(data, 0, _DEPTH_LIMIT)
     r = _Reader(bytes(data))
     r.pos = n
     r.ws()
@@ -9456,6 +11658,76 @@ def encode_abort_result(v):
 
 def decode_abort_result(data):
     v, n = _decode_abort_result_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_writer_usage_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_writer_usage(r)
+    return v, r.pos
+
+
+def _encode_writer_usage_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_writer_usage(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_writer_usage(out, v, depth)
+    _decode_writer_usage_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_writer_usage(v):
+    return _encode_writer_usage_at(v, 0) + "\n".encode()
+
+
+def decode_writer_usage(data):
+    v, n = _decode_writer_usage_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_writer_usage_result_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_writer_usage_result(r)
+    return v, r.pos
+
+
+def _encode_writer_usage_result_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_writer_usage_result(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_writer_usage_result(out, v, depth)
+    _decode_writer_usage_result_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_writer_usage_result(v):
+    return _encode_writer_usage_result_at(v, 0) + "\n".encode()
+
+
+def decode_writer_usage_result(data):
+    v, n = _decode_writer_usage_result_at(data, 0, _DEPTH_LIMIT)
     r = _Reader(bytes(data))
     r.pos = n
     r.ws()
@@ -10261,6 +12533,111 @@ def encode_remove_result(v):
 
 def decode_remove_result(data):
     v, n = _decode_remove_result_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_application_usage_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_application_usage(r)
+    return v, r.pos
+
+
+def _encode_application_usage_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_application_usage(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_application_usage(out, v, depth)
+    _decode_application_usage_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_application_usage(v):
+    return _encode_application_usage_at(v, 0) + "\n".encode()
+
+
+def decode_application_usage(data):
+    v, n = _decode_application_usage_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_store_usage_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_store_usage(r)
+    return v, r.pos
+
+
+def _encode_store_usage_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_store_usage(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_store_usage(out, v, depth)
+    _decode_store_usage_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_store_usage(v):
+    return _encode_store_usage_at(v, 0) + "\n".encode()
+
+
+def decode_store_usage(data):
+    v, n = _decode_store_usage_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_store_usage_result_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_store_usage_result(r)
+    return v, r.pos
+
+
+def _encode_store_usage_result_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_store_usage_result(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_store_usage_result(out, v, depth)
+    _decode_store_usage_result_at(out, depth, _DEPTH_LIMIT)
+    return bytes(out)
+
+
+def encode_store_usage_result(v):
+    return _encode_store_usage_result_at(v, 0) + "\n".encode()
+
+
+def decode_store_usage_result(data):
+    v, n = _decode_store_usage_result_at(data, 0, _DEPTH_LIMIT)
     r = _Reader(bytes(data))
     r.pos = n
     r.ws()
