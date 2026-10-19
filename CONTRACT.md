@@ -261,6 +261,20 @@ service/transport refusal, with content state held by its Go owner.
   delegated request carries only the digest to a remote runtime, which
   reads its own store under its own records (`abstraction-inference`
   INF-V3), and no binding or record crosses machines.
+- **[STO-W13] Ask before writing input.** A native application that writes
+  request input under `STO-W12` asks before it begins. It calls
+  `abstraction.asks/permission@1` `Request` for
+  `abstraction.storage/content.write` on the exact profile it will write,
+  `input:image` or `input:audio`, under the legacy exact resource profile.
+  The runtime raises or joins that profile's paired first-use question
+  (`content.write` and `content.read`), and the application follows the
+  question with `ObserveQuestion` within its own budget. It begins the
+  upload once the runtime reports the profile permitted. `Begin` raises no
+  question, since no profile is known before the bytes, and its `forbidden`
+  names none. Go `client.UploadInput` and `Machine.UploadInput` in
+  `abstraction-facade` perform these steps: request, wait, then write. They
+  first read the leading bytes and ask nothing for bytes that fit another
+  profile or none.
 
 Go `client.NewWriter`, `NewRequestID` and `Writer.Begin/Append/Commit/Abort`
 validate result invariants; `Writer.Write` resumes by identity, follows

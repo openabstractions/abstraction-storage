@@ -3,6 +3,16 @@
 Design records for [`CONTRACT.md`](CONTRACT.md), kept out of the rule pages
 per `research/vocabulary/DECISION.md` S7.
 
+## 2026-11-22: ask before writing input
+
+STO-W13 is a new paragraph; the contract's existing prose and the
+content-writer@1 wire stay as written (architect ruling 2026-11-22 (2),
+UPLOAD-INPUT-QUESTION-NATIVE). A refusal struct of content-writer@1 refuses
+unknown fields, so a question field would break existing readers. A native
+uploader asks through asks permission@1 before Begin, and Go
+`client.UploadInput` in `abstraction-facade` performs the request, the wait
+and the write.
+
 ## 2026-09-23: contract shape
 
 Before this date `CONTRACT.md` stated its rules as continuous prose with no

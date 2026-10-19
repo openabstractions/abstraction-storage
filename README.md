@@ -113,75 +113,39 @@ expired handle (STO-R8): open the digest again. `Open` itself
 answers `not_found`, `forbidden`, `unsupported` or `unavailable` when there is
 no handle to return.
 
+`ReadVerified` does the whole read: it opens the digest, reads every chunk,
+hashes as it goes, closes the handle and reopens once after `changed` or
+`gap`. It returns only when the bytes match the digest, which is the check
+STO-R7 asks of every caller. A refusal arrives as `*client.OutcomeError`; bytes
+that do not match arrive as `client.ErrDigestMismatch` after they were
+written, so discard them.
+
 ```go
 reader, err := facade.Discover().ResolveStorage(ctx, facade.Requirements{})
 if err != nil {
 	return err
 }
-opened, err := reader.Open(ctx, digest)
-if err != nil {
-	return err
-}
-if opened.Outcome != content.OpenOutcomeOpened {
-	return fmt.Errorf("storage refused open: %s", opened.Outcome)
-}
-resource := *opened.Resource
 var buf bytes.Buffer
-for offset := int64(0); ; {
-	chunk, err := reader.Read(ctx, resource, offset, 65536)
-	if err != nil {
-		return err
-	}
-	if chunk.Outcome == content.ReadOutcomeChanged {
-		return fmt.Errorf("content changed under us; reopen by digest")
-	}
-	if chunk.Outcome == content.ReadOutcomeGap {
-		return fmt.Errorf("handle expired; open the digest again")
-	}
-	if chunk.Outcome != content.ReadOutcomeData {
-		return fmt.Errorf("storage refused read: %s", chunk.Outcome)
-	}
-	buf.Write(chunk.Chunk.Data)
-	offset += int64(len(chunk.Chunk.Data))
-	if chunk.Chunk.EOF {
-		break
-	}
-}
-if _, err := reader.Close(ctx, resource); err != nil {
+if _, err := reader.ReadVerified(ctx, digest, &buf); err != nil {
 	return err
 }
 fmt.Println(buf.Len(), "bytes read")
 ```
 
 ```python
+import io
 from abstraction.facade import Scope
 from abstraction.facade.client import Machine
 
 reader = Machine().resolve_storage(scope=Scope.LOCAL)
-opened = reader.open(digest)
-if opened.outcome != "opened":
-    raise RuntimeError(f"storage refused open: {opened.outcome}")
-resource = opened.resource
-data, offset = bytearray(), 0
-while True:
-    chunk = reader.read(resource, offset, 65536)
-    if chunk.outcome == "changed":
-        raise RuntimeError("content changed under us; reopen by digest")
-    if chunk.outcome == "gap":
-        raise RuntimeError("handle expired; open the digest again")
-    if chunk.outcome != "data":
-        raise RuntimeError(f"storage refused read: {chunk.outcome}")
-    data += chunk.chunk.data
-    offset += len(chunk.chunk.data)
-    if chunk.chunk.eof:
-        break
-reader.close(resource)
-print(len(data), "bytes read")
+data = io.BytesIO()
+reader.read_verified(digest, data)  # OutcomeError or DigestMismatchError
+print(len(data.getvalue()), "bytes read")
 ```
 
-Python's `Client.copy(resource, destination)` does the same read loop into a
-writer under one wait budget and raises `OutcomeError` on a non-`data`
-outcome, including `changed` and `gap`.
+Python's `Client.copy(resource, destination)` and Rust's `Client::copy` copy
+one open handle without the digest check, each round trip under the per-call
+wait budget, and stop on a non-`data` outcome, including `changed` and `gap`.
 
 ### Writing content
 
@@ -196,8 +160,9 @@ upload or read its committed result. Other service outcomes, such as
 `*client.OutcomeError`. Readers see either no object or the whole object.
 
 **Limits.** Sixteen uploads run service-wide at once, four per subject; each
-`Append` carries at most 64 KiB (65536 bytes); the Go `Writer` client holds
-each call to a 5-second wait budget by default. A multi-gigabyte file crosses
+`Append` carries at most 64 KiB (65536 bytes); the Go, Python and Rust writers
+hold each call to a 5-second wait budget by default, and a caller's deadline
+bounds the whole upload. A multi-gigabyte file crosses
 the 64 KiB bound tens of thousands of times — a 40 GB upload is roughly
 655,000 `Append` calls, each its own bounded round trip. It holds one of the
 sixteen (four per subject) upload slots for as long as those calls take.
@@ -211,15 +176,17 @@ request, err := client.NewRequestID() // retain before writing
 if err != nil {
 	return err
 }
-sum := sha256.Sum256(data)
-digest := "sha256:" + hex.EncodeToString(sum[:])
-stored, err := writer.Write(ctx, request, digest, bytes.NewReader(data), int64(len(data)))
+stored, err := writer.WriteFile(ctx, request, path) // or WriteBytes(ctx, request, data)
 var outcome *client.OutcomeError
 if errors.As(err, &outcome) {
 	return fmt.Errorf("storage refused %s: %s", outcome.Operation, outcome.Outcome)
 }
 fmt.Println(stored.Digest, stored.Size, stored.Evidence)
 ```
+
+`WriteFile` hashes the file once and then streams it in bounded appends;
+`WriteBytes` stores bytes already in memory. `Write` takes a digest the caller
+computed and any `io.ReaderAt`.
 
 The Go package `github.com/openabstractions/abstraction-storage/go/digest`
 is the one Go owner of the digest form (STO-D1): `digest.Valid` checks
@@ -229,36 +196,34 @@ store's spelling, and `digest.Hex` and `digest.File` produce the form.
 `evidence=hashed` means the service hashed the bytes. `present` with
 `evidence=named` reports an existing object the provider names by that digest.
 
-Python and Rust resolve the same contract with a validating wrapper of their own;
-JavaScript drives the generated writer client's `begin`/`append`/`commit` itself.
+Python and Rust resolve the same contract with a validating wrapper of their own.
 Python `Machine().resolve_storage_writer(scope=Scope.LOCAL)` returns a `Writer` whose
-lowercase `write` method raises `OutcomeError` for other outcomes. Rust
-`StorageMachine::resolve_storage_writer(vec![], "local")` returns a `Writer` whose
-`write` returns `Error::Outcome`. Both resume by request identity and never abort.
+`write_file`, `write_bytes` and `write` methods raise `OutcomeError` for other
+outcomes. Rust `StorageMachine::resolve_storage_writer(vec![], Scope::Local)`
+returns a `Writer` whose `write` takes a digest the caller computed and returns
+`Error::Outcome`. Both resume by request identity and never abort.
 
 ```python
-import hashlib
 from abstraction.facade import Scope
 from abstraction.facade.client import Machine
 from abstraction.storage.content.client import OutcomeError, new_request_id
 
 writer = Machine().resolve_storage_writer(scope=Scope.LOCAL)
 request = new_request_id()  # retain before writing
-digest = "sha256:" + hashlib.sha256(data).hexdigest()
 try:
-    stored = writer.write(request, digest, data)
+    stored = writer.write_file(request, path)  # or write_bytes(request, data)
     print(stored.digest, stored.size, stored.evidence)
 except OutcomeError as error:
     print("storage refused:", error.outcome)
 ```
 
 ```rust
-use abstraction_facade_native::Machine;
+use abstraction_facade_native::{Machine, Scope};
 use abstraction_facade_storage::{new_request_id, Error, StorageMachine};
 
 fn store(endpoint: &str, digest: &str, data: &[u8]) -> Result<(), String> {
     let writer = Machine::new(endpoint)
-        .resolve_storage_writer(vec![], "local")
+        .resolve_storage_writer(vec![], Scope::Local)
         .map_err(|e| format!("{e:?}"))?;
     let request = new_request_id().map_err(|e| e.to_string())?; // retain before writing
     match writer.write(&request, digest, data) {
@@ -270,35 +235,23 @@ fn store(endpoint: &str, digest: &str, data: &[u8]) -> Result<(), String> {
 }
 ```
 
-JavaScript binds the generated `ContentWriterClient` from
-`@openabstractions/storage-content` and makes the calls itself. `begin` again
-with the same identity returns `started` with the bytes already received.
-Appends carry at most 65536 bytes.
+JavaScript binds the generated clients from `@openabstractions/storage-content`
+and uses the Node.js helpers in its `transfer` entry: `writeBytes` and
+`writeFile` hash and upload, `readVerified` returns verified bytes, and
+refusals throw `OutcomeError`.
 
 ```js
-import {createHash, randomBytes} from 'node:crypto';
 import {Machine} from '@openabstractions/facade';
 import {NativeConnector} from '@openabstractions/ipc';
-import {ContentWriterClient} from '@openabstractions/storage-content';
+import {ContentReaderClient, ContentWriterClient} from '@openabstractions/storage-content';
+import {newRequestId, readVerified, writeBytes} from '@openabstractions/storage-content/transfer';
 
 const connector = new NativeConnector();
 const machine = new Machine(connector.runtimeEndpoint(), {connector});
 const writer = (await machine.resolveService('abstraction.storage/content-writer@1')).client(ContentWriterClient);
-const request = randomBytes(16).toString('hex'); // retain before writing
-const digest = 'sha256:' + createHash('sha256').update(data).digest('hex');
-const begun = await writer.begin(request, digest, BigInt(data.length));
-if (begun.outcome === 'started') {
-  for (let offset = Number(begun.upload.received); offset < data.length;) {
-    const part = data.subarray(offset, offset + 65536);
-    const appended = await writer.append(begun.upload.handle, BigInt(offset), part);
-    if (appended.outcome !== 'accepted' && appended.outcome !== 'out_of_order') throw new Error('append ' + appended.outcome);
-    offset = Number(appended.received);
-  }
-  const committed = await writer.commit(begun.upload.handle);
-  if (committed.outcome !== 'committed') throw new Error('commit ' + committed.outcome);
-} else if (begun.outcome !== 'committed' && begun.outcome !== 'present') {
-  throw new Error('begin ' + begun.outcome);
-}
+const stored = await writeBytes(writer, newRequestId(), data); // or writeFile(writer, request, path)
+const reader = (await machine.resolveService('abstraction.storage/content-reader@1')).client(ContentReaderClient);
+const bytes = await readVerified(reader, stored.digest);
 ```
 
 ### Observing changes

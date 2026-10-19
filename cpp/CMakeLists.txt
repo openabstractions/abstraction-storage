@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-set(abstraction_storage_package_version 0.8.0)
+set(abstraction_storage_package_version 0.8.1)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
     project(abstraction_storage LANGUAGES CXX VERSION ${abstraction_storage_package_version})

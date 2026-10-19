@@ -65,6 +65,9 @@ func TestRuntimeEndpointRootRefusesInsteadOfSubstituting(t *testing.T) {
 	if err := os.Mkdir(namespace, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Chmod(namespace, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := runtimeEndpointRoot(uid, uid, base, ""); err == nil || got != "" {
 		t.Fatalf("insecure namespace accepted: %q %v", got, err)
 	}

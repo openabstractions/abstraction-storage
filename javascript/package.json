@@ -14,9 +14,11 @@
   },
   "type": "module",
   "types": "./js/abstraction/storage/content/index.d.mts",
-  "exports": {".": {"types": "./js/abstraction/storage/content/index.d.mts", "default": "./js/abstraction/storage/content/index.mjs"}, "./internal": "./js/abstraction/storage/content/internal.mjs"},
+  "exports": {".": {"types": "./js/abstraction/storage/content/index.d.mts", "default": "./js/abstraction/storage/content/index.mjs"}, "./internal": "./js/abstraction/storage/content/internal.mjs", "./transfer": {"types": "./transfer.d.mts", "default": "./transfer.mjs"}},
   "files": [
-    "js"
+    "js",
+    "transfer.mjs",
+    "transfer.d.mts"
   ],
   "engines": {
     "node": ">=18"

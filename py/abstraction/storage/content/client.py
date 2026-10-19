@@ -1,4 +1,5 @@
 """Fixed content reader and writer with explicit outcomes and bounded bytes."""
+import hashlib
 import secrets
 
 import abstraction.storage.content as wire
@@ -34,6 +35,14 @@ class OutcomeError(RuntimeError):
     def __init__(self, outcome):
         super().__init__(outcome)
         self.outcome = outcome
+
+
+class DigestMismatchError(ValueError):
+    """Bytes read do not hash to the digest they were read by (STO-R7)."""
+
+    def __init__(self, naming_digest):
+        super().__init__("content does not match " + naming_digest)
+        self.digest = naming_digest
 
 
 class Client:
@@ -72,16 +81,17 @@ class Client:
         return self._client.close(value.handle)
 
     def copy(self, value, destination):
-        """One total wait budget; caller closes handle and verifies the digest.
+        """Copy a resource to destination; caller closes handle and verifies the digest.
 
-        A partial write or non-data outcome stops immediately. confirmed counts
-        bytes acknowledged by the writer; cancellation only ends this call.
+        Each round trip gets the transport's per-call budget; a deadline set
+        with with_waiting bounds the whole copy. A partial write or non-data
+        outcome stops immediately. confirmed counts bytes acknowledged by the
+        writer; cancellation only ends this call.
         """
         confirmed = 0
         try:
-            call = Client(self._transport.call_scope())
             while True:
-                result = call.read(value, confirmed, 65536)
+                result = self.read(value, confirmed, 65536)
                 if result.outcome != "data":
                     raise OutcomeError(result.outcome)
                 chunk = result.chunk
@@ -95,6 +105,57 @@ class Client:
                     return confirmed
         except Exception as cause:
             raise CopyError(confirmed, cause) from cause
+
+
+    def read_verified(self, naming_digest, destination):
+        """Copy the object named by naming_digest to destination and verify it.
+
+        Hashes while it reads, opens and closes its own handle, and reopens
+        once after a changed or gap outcome. Returns the byte count once the
+        bytes match. Refusals raise OutcomeError; a mismatch raises
+        DigestMismatchError after the bytes reached destination.
+        """
+        hasher, state = hashlib.sha256(), {"offset": 0}
+
+        def take(data):
+            written = destination.write(data)
+            require(written is None or written == len(data), "short write")
+            hasher.update(data)
+            state["offset"] += len(data)
+
+        for attempt in range(2):
+            interrupted = self._read_from(naming_digest, state["offset"], take)
+            if not interrupted:
+                break
+            if attempt == 1:
+                raise OutcomeError(interrupted)
+        if "sha256:" + hasher.hexdigest() != naming_digest:
+            raise DigestMismatchError(naming_digest)
+        return state["offset"]
+
+    def _read_from(self, naming_digest, offset, take):
+        opened = self.open(naming_digest)
+        if opened.outcome != "opened":
+            raise OutcomeError(opened.outcome)
+        value = opened.resource
+        try:
+            if offset > value.size:
+                raise DigestMismatchError(naming_digest)
+            while True:
+                result = self.read(value, offset, 65536)
+                if result.outcome in ("changed", "gap"):
+                    return result.outcome
+                if result.outcome != "data":
+                    raise OutcomeError(result.outcome)
+                take(result.chunk.data)
+                offset += len(result.chunk.data)
+                if result.chunk.eof:
+                    return ""
+        finally:
+            try:
+                self.close(value)
+            except Exception:
+                pass  # an unreleased handle expires after 30 idle seconds
 
 
 def _cursor(value):
@@ -240,26 +301,55 @@ class Writer:
         return self._client.abort(value.handle)
 
     def write(self, request, naming_digest, content):
-        """Upload bytes under a caller-retained identity; one total wait budget.
+        """Upload bytes under a caller-retained identity.
 
-        Retrying with the same identity after an uncertain failure resumes the
-        live upload or returns its committed result. write never aborts.
+        Each round trip gets the transport's per-call budget; a deadline set
+        with with_waiting bounds the whole upload. Retrying with the same
+        identity after an uncertain failure resumes the live upload or returns
+        its committed result. write never aborts.
         """
         require(isinstance(content, bytes), "content must be bytes")
-        call = Writer(self._transport.call_scope())
-        begun = call.begin(request, naming_digest, len(content))
+        return self._upload(request, naming_digest, len(content),
+                            lambda offset, size: content[offset:offset + size])
+
+    def write_bytes(self, request, content):
+        """Upload bytes under their own SHA-256 digest; see write."""
+        require(isinstance(content, bytes), "content must be bytes")
+        return self.write(request, "sha256:" + hashlib.sha256(content).hexdigest(), content)
+
+    def write_file(self, request, path):
+        """Upload the file at path under its SHA-256 digest; see write.
+
+        Hashes the file once, then streams it in bounded appends without
+        holding it in memory. The file must not change while it is written;
+        the service refuses bytes that do not match.
+        """
+        with open(path, "rb") as source:
+            hasher = hashlib.sha256()
+            for block in iter(lambda: source.read(1 << 20), b""):
+                hasher.update(block)
+            size = source.tell()
+
+            def chunk_at(offset, length):
+                source.seek(offset)
+                data = source.read(length)
+                require(len(data) == length, "file changed while it was written")
+                return data
+            return self._upload(request, "sha256:" + hasher.hexdigest(), size, chunk_at)
+
+    def _upload(self, request, naming_digest, size, chunk_at):
+        begun = self.begin(request, naming_digest, size)
         if begun.outcome in ("committed", "present"):
             return begun.stored
         if begun.outcome != "started":
             raise OutcomeError(begun.outcome)
         value, offset = begun.upload, begun.upload.received
-        while offset < len(content):
-            chunk = content[offset:offset + MAX_APPEND_BYTES]
-            appended = call.append(value, offset, chunk)
+        while offset < size:
+            appended = self.append(value, offset, chunk_at(offset, min(MAX_APPEND_BYTES, size - offset)))
             if appended.outcome not in ("accepted", "out_of_order"):
                 raise OutcomeError(appended.outcome)
             offset = appended.received
-        committed = call.commit(value)
+        committed = self.commit(value)
         if committed.outcome != "committed":
             raise OutcomeError(committed.outcome)
         return committed.stored
