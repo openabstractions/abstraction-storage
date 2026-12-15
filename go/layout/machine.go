@@ -26,6 +26,11 @@ type MachineRoots struct {
 	// UpgradeV1 is the frozen Windows upgrade protocol folder
 	// (%ProgramData%\abstraction\upgrade-v1); empty elsewhere.
 	UpgradeV1 string
+	// DevTrust is the development trust list folder, M/dev-trust:
+	// %ProgramData%\openabstractions\dev-trust,
+	// /Library/Application Support/openabstractions/dev-trust or
+	// /etc/openabstractions/dev-trust.
+	DevTrust string
 }
 
 // ResolveMachine gives the machine location. It reads the ProgramData known
@@ -60,6 +65,7 @@ func ResolveMachine(p Platform) (MachineRoots, error) {
 	default:
 		return MachineRoots{}, refuse(UnsupportedPlatform, "", "no layout for %q", p.GOOS)
 	}
+	m.DevTrust = join(p.GOOS, m.Root, "dev-trust")
 	return m, nil
 }
 

@@ -249,6 +249,11 @@ type Roots struct {
 	socketsFallback string
 }
 
+// SocketsFallback is the engine socket root EnsureSockets takes when the
+// per-user base is not this account's: /tmp/oa-<uid> for a user location on
+// macOS and Linux, and empty elsewhere.
+func (r Roots) SocketsFallback() string { return r.socketsFallback }
+
 // ProviderData is a provider's durable state folder.
 func (r Roots) ProviderData(provider string) string {
 	return join(r.GOOS, r.Data, "provider-data", provider)
