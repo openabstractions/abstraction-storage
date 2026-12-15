@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -24,9 +25,13 @@ func TestEveryProgramLinkingIdentityLinksLayout(t *testing.T) {
 	if err != nil || strings.TrimSpace(string(gowork)) == "" || strings.TrimSpace(string(gowork)) == "off" {
 		t.Skipf("no Go workspace: %v", err)
 	}
+	root := filepath.Dir(strings.TrimSpace(string(gowork)))
+	if _, err := os.Stat(filepath.Join(root, "scripts", "split.manifest")); err != nil {
+		t.Skip("private monorepo check; a published checkout's workspace holds no sibling programs")
+	}
 	cmd := exec.CommandContext(t.Context(), "go", "list", "-e", "-f",
 		`{{if eq .Name "main"}}{{.ImportPath}}|{{join .Deps " "}}{{end}}`, "all")
-	cmd.Dir = filepath.Dir(strings.TrimSpace(string(gowork)))
+	cmd.Dir = root
 	out, err := cmd.Output()
 	if err != nil {
 		t.Fatalf("go list: %v", err)

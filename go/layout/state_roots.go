@@ -16,14 +16,23 @@ import (
 func AccountStateRootNames(local, roaming string) []string {
 	var roots []string
 	if local != "" {
-		roots = append(roots, filepath.Join(local, Name))
+		roots = append(roots, stateRootJoin(local, Name))
 	}
 	if roaming != "" {
 		for _, name := range []string{"abstraction", "OpenAbstractions", "Abstraction Panel"} {
-			roots = append(roots, filepath.Join(roaming, name))
+			roots = append(roots, stateRootJoin(roaming, name))
 		}
 	}
 	return roots
+}
+
+// stateRootJoin joins in the spelling of base's own system, whatever this
+// process runs on.
+func stateRootJoin(base, name string) string {
+	if isAbs("windows", base) {
+		return join("windows", base, name)
+	}
+	return filepath.Join(base, name)
 }
 
 // CheckLocalStatePath uses Identity's refusal of links in every component.
