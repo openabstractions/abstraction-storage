@@ -3,6 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
+	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,7 +31,7 @@ func corrupt(t *testing.T, store *ContentStore, digest string, body []byte) {
 // STO-T9: a blob whose bytes no longer hash to its name moves to quarantine
 // with its bytes, once, and the good blobs keep their file, bytes and seal.
 func TestContentStoreScrubQuarantinesACorruptBlob(t *testing.T) {
-	store, err := NewContentStore("fixture", t.TempDir())
+	store, err := NewContentStore("fixture", personfolders.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ func TestContentStoreScrubQuarantinesACorruptBlob(t *testing.T) {
 // continues after the last blob it finished. The pass that reaches the last
 // blob ends the walk.
 func TestContentStoreScrubResumesAfterItsBudget(t *testing.T) {
-	store, err := NewContentStore("fixture", t.TempDir())
+	store, err := NewContentStore("fixture", personfolders.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,12 +120,12 @@ func TestContentStoreScrubResumesAfterItsBudget(t *testing.T) {
 // A link under a blob name is never followed: the scrub skips it and leaves
 // the link and its target as they were.
 func TestContentStoreScrubSkipsLinks(t *testing.T) {
-	root := t.TempDir()
+	root := personfolders.TempDir(t)
 	store, err := NewContentStore("fixture", root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	outside := filepath.Join(t.TempDir(), "elsewhere")
+	outside := filepath.Join(personfolders.TempDir(t), "elsewhere")
 	if err := os.WriteFile(outside, []byte("not the named bytes"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +150,7 @@ func TestContentStoreScrubSkipsLinks(t *testing.T) {
 
 // The rate caps the bytes hashed per second.
 func TestContentStoreScrubKeepsItsRate(t *testing.T) {
-	store, err := NewContentStore("fixture", t.TempDir())
+	store, err := NewContentStore("fixture", personfolders.TempDir(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +166,7 @@ func TestContentStoreScrubKeepsItsRate(t *testing.T) {
 
 func moveFixture(t *testing.T) (fileid.Handle, fileid.Handle, fileid.Handle, string, string) {
 	t.Helper()
-	root := t.TempDir()
+	root := personfolders.TempDir(t)
 	from, to := filepath.Join(root, "from"), filepath.Join(root, "to")
 	for _, dir := range []string{from, to} {
 		if err := os.Mkdir(dir, 0o700); err != nil {

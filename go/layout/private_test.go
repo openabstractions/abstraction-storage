@@ -3,6 +3,7 @@ package layout
 import (
 	"context"
 	"errors"
+	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +14,7 @@ import (
 )
 
 func TestAccountStateRosterAndPrivateDisjointnessPreserveResetScope(t *testing.T) {
-	base := t.TempDir()
+	base := personfolders.TempDir(t)
 	local := filepath.Join(base, "local")
 	roaming := filepath.Join(base, "roaming")
 	roots := AccountStateRootNames(local, roaming)
@@ -53,7 +54,7 @@ func TestAccountStateRosterAndPrivateDisjointnessPreserveResetScope(t *testing.T
 // is. On Windows the two helpers once wrote different DACLs, and a folder
 // Ensure created failed CheckDir with "its DACL admits S-1-5-32-544".
 func TestOwnerOnlyFoldersArePrivateFolders(t *testing.T) {
-	s := filepath.Join(t.TempDir(), "S")
+	s := filepath.Join(personfolders.TempDir(t), "S")
 	r, err := ResolveIsolated(runtime.GOOS, s)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestOwnerOnlyFoldersArePrivateFolders(t *testing.T) {
 // POSIX, and on Windows the DACL layout once wrote, which also admits
 // Administrators.
 func TestEnsureTightensToAPrivateFolder(t *testing.T) {
-	root := filepath.Join(t.TempDir(), "S")
+	root := filepath.Join(personfolders.TempDir(t), "S")
 	if err := os.Mkdir(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
