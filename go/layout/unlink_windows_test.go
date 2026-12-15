@@ -3,8 +3,10 @@
 package layout
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"golang.org/x/sys/windows"
@@ -67,5 +69,43 @@ func TestUnlinkKeepsTheReadOnlyMarkOfOtherLinks(t *testing.T) {
 				t.Fatalf("unlink a missing name: %v", err)
 			}
 		})
+	}
+}
+
+// UnlinkSame removes a read-only name that still leads to the held file and
+// keeps the mark on its other name; a name now leading elsewhere stays.
+func TestUnlinkSameDeletesOnlyTheHeldFile(t *testing.T) {
+	dir := t.TempDir()
+	name, other := filepath.Join(dir, "result"), filepath.Join(dir, "blob")
+	if err := os.WriteFile(other, []byte("result"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(other, name); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(other, 0o600)
+	held, err := os.Open(other)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	if err := UnlinkSame(name, held); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(name); !os.IsNotExist(err) {
+		t.Fatalf("name stayed: %v", err)
+	}
+	mark, _ := syscall.UTF16PtrFromString(other)
+	if a, err := syscall.GetFileAttributes(mark); err != nil || a&syscall.FILE_ATTRIBUTE_READONLY == 0 {
+		t.Fatalf("other name lost its mark (%#x, %v)", a, err)
+	}
+	if err := os.WriteFile(name, []byte("someone else"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := UnlinkSame(name, held); !errors.Is(err, ErrChanged) {
+		t.Fatalf("replaced name: %v", err)
+	}
+	if got, _ := os.ReadFile(name); string(got) != "someone else" {
+		t.Fatalf("replaced name holds %q", got)
 	}
 }

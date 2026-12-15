@@ -30,11 +30,11 @@ import (
 	"github.com/openabstractions/abstraction-storage/go/modelfiles"
 )
 
-// Pack on ingest (rulings 2026-11-22 §2, "Store and catalogue"; INF-MP15):
+// Pack on ingest:
 // after a download is proven, OA packs the model file in the background,
 // on mains power with the disk idle and under a resource lease that asks
 // nobody to yield. A file packs only when at least one unit encodes with a
-// gain of 3 percent or more (INF-MP2); every other file stays plain with
+// gain of 3 percent or more; every other file stays plain with
 // OA's span record beside it. The pack checks every span of the bytes it
 // packs against the proven object as it writes, and the finished package
 // is admitted (Admit, "packed"), which decodes it whole once. The plain
@@ -45,7 +45,7 @@ import (
 //go:embed packpolicy.json
 var packPolicyJSON []byte
 
-// PackPolicy is when a background pack runs, as data (INF-MP15).
+// PackPolicy is when a background pack runs, as data.
 type PackPolicy struct {
 	// DiskBusyMax is the busy share, above zero and at most 1, of the
 	// plain file's volume over DiskWindowMS above which the pack waits.
@@ -60,21 +60,25 @@ type PackPolicy struct {
 	// MeasureTries is how many times a file waits on a rate measurement
 	// that fails before it stays plain.
 	MeasureTries int `json:"measure_tries"`
-	// LeaseResource is the resource the pack's working set is leased on
-	// (RES-L6).
+	// LeaseResource is the resource the pack's working set is leased on.
 	LeaseResource string `json:"lease_resource"`
 	// ReplacePlain says every loader of OA's chooses a representation
-	// (Catalogue.Choose), so a plain file may leave once a package's fill is
-	// proven and no app reads it by path (INF-MP16). The shipped policy
-	// keeps it off while Storage-backed model loads and repair are qualified.
+	// (Catalogue.Choose), so a plain file OA downloaded may leave once a
+	// package's fill is proven by a complete read back and no app reads it
+	// by path.
 	ReplacePlain bool `json:"replace_plain"`
+	// MinEncodedShare is the share of a file's bytes, above zero and at
+	// most 1, its header's tensors of a type this machine encodes must hold
+	// before a package is written; a file below it stays plain.
+	MinEncodedShare float64 `json:"min_encoded_share"`
 }
 
 // check refuses a policy outside its bounds.
 func (p PackPolicy) check() error {
 	if p.DiskBusyMax <= 0 || p.DiskBusyMax > 1 || p.DiskWindowMS < 10 || p.DiskWindowMS > 10_000 ||
 		p.WatchEveryMS < 10 || p.WatchEveryMS > 10_000 || p.RetryAfterMS < 10 || p.RetryAfterMS > 86_400_000 ||
-		p.MeasureTries < 1 || p.MeasureTries > 100 || p.LeaseResource == "" {
+		p.MeasureTries < 1 || p.MeasureTries > 100 || p.LeaseResource == "" ||
+		p.MinEncodedShare <= 0 || p.MinEncodedShare > 1 {
 		return fmt.Errorf("modelpack: pack policy %+v is out of bounds", p)
 	}
 	return nil
@@ -116,8 +120,7 @@ type PackConditions interface {
 type systemPackConditions struct{}
 
 // SystemPackConditions reads the power source and the volume's disk
-// counters through resource's platform binding (GetSystemPowerStatus and
-// IOCTL_DISK_PERFORMANCE on Windows, RES-P1). Elsewhere both readings
+// counters through resource's platform binding. Elsewhere both readings
 // fail, and the pack counts the machine as on mains with an idle disk and
 // logs it.
 func SystemPackConditions() PackConditions { return systemPackConditions{} }
@@ -151,13 +154,13 @@ func (systemPackConditions) DiskBusy(ctx context.Context, path string, window ti
 }
 
 // ErrResourceHeld: the resource the pack leases is held or being asked for,
-// and a pack takes nothing from another holder (RES-L6); it waits.
+// and a pack takes nothing from another holder; it waits.
 var ErrResourceHeld = errors.New("modelpack: the resource is held; the pack waits")
 
 // PackLease is the lease a background pack runs under.
 type PackLease interface {
 	// TakeFree holds amount bytes of the lease resource for the pack,
-	// asking nobody to yield (RES-L6), labelled with label. It returns
+	// asking nobody to yield, labelled with label. It returns
 	// ErrResourceHeld when the resource service reads held. lost closes when
 	// the lease ends while the pack runs; release ends it and is called
 	// once.
@@ -184,7 +187,7 @@ const (
 // IngestFile is a model file whose download is proven: its absolute Path
 // and the Digest it was proven to have. PathReaders says an app that reads
 // model files by path, such as a picture app, also uses it; such a file stays
-// plain (rulings 2026-11-22 §2, "Which copy is kept").
+// plain.
 type IngestFile struct {
 	Path        string
 	Digest      string
@@ -218,7 +221,7 @@ type IngestResult struct {
 // SystemPackConditions, Policy to DefaultPackPolicy and Logf to log.Printf.
 // Rates, when its Disk rate is set, are the machine's rates; otherwise the
 // first pack measures them (MeasureRates). Catalogue, when not nil, records
-// the representations of each file packed or kept plain (INF-MP16).
+// the representations of each file packed or kept plain.
 // CheckSpace, when not nil, is asked before a package is written whether
 // the package folder's volume keeps its floor after n more bytes; an error
 // defers the pack. OnResult, when not nil, gets each of Run's results.
@@ -236,7 +239,7 @@ type PackerOptions struct {
 	OnResult   func(IngestFile, IngestResult)
 }
 
-// Packer packs proven model files into admitted packages (INF-MP15).
+// Packer packs proven model files into admitted packages.
 type Packer struct {
 	o      PackerOptions
 	policy PackPolicy
@@ -375,7 +378,7 @@ var (
 	errLeaseLost = errors.New("modelpack: the pack's lease ended")
 )
 
-// PackOnIngest makes one attempt to pack the proven file f (INF-MP15). It
+// PackOnIngest makes one attempt to pack the proven file f. It
 // never removes or changes f. It waits (IngestDeferred) while the machine
 // is on battery, the disks of f's volume or the package folder's are busy,
 // the lease reads held, f is open for writing elsewhere or the rates cannot
@@ -394,7 +397,7 @@ var (
 func (p *Packer) PackOnIngest(ctx context.Context, f IngestFile) IngestResult {
 	if p.o.Catalogue != nil {
 		// An app reads another copy of the same object by path: no package
-		// is built for it (INF-MP16).
+		// is built for it.
 		if e, ok := p.o.Catalogue.Lookup(f.Digest); ok && e.PathReaders {
 			f.PathReaders = true
 		}
@@ -533,12 +536,16 @@ func (p *Packer) mapped(ctx context.Context, f IngestFile, data []byte, expect *
 	if !encodesAny(rates, tensors) {
 		return p.plain(ctx, data, expect, "no tensor this machine encodes faster than its disk reads")
 	}
+	if share := encodedShare(rates, tensors, int64(len(data))); share < p.policy.MinEncodedShare {
+		return p.plain(ctx, data, expect, fmt.Sprintf("tensors this machine encodes hold %.0f%% of the file, below the %.0f%% a pack needs",
+			share*100, p.policy.MinEncodedShare*100))
+	}
 	return p.pack(ctx, f, data, format, tensors, rates, expect)
 }
 
 // idle reads the power source and the disks of the volumes holding path
 // and the package folder. A reading that fails counts as mains power and an
-// idle disk and is logged (RES-P1).
+// idle disk and is logged.
 func (p *Packer) idle(ctx context.Context, path string) (string, bool) {
 	battery, err := p.o.Readings.OnBattery()
 	if err != nil {
@@ -632,6 +639,21 @@ func encodesAny(rates Rates, tensors []Tensor) bool {
 		}
 	}
 	return false
+}
+
+// encodedShare is the share of a file of size bytes held by tensors of a
+// type rates encode, as the file's header lists them.
+func encodedShare(rates Rates, tensors []Tensor, size int64) float64 {
+	if size <= 0 {
+		return 0
+	}
+	var n int64
+	for _, t := range tensors {
+		if rates.encodes(t.DType) {
+			n += t.Length
+		}
+	}
+	return float64(n) / float64(size)
 }
 
 // plain keeps the file plain and makes OA's span record of it when none

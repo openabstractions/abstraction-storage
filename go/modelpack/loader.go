@@ -331,7 +331,7 @@ func (d diskProof) Digest() string { return string(d) }
 // object when none exists. The package file is checked against its
 // admission first, as FillAdmitted checks it.
 func (l *Loader) proveFromDisk(r Representation, object string) error {
-	done := backgroundThread()
+	done := BackgroundThread()
 	defer done()
 	a, err := admittedFile(l.admissions, l.records, r.Digest, object)
 	if err != nil {
@@ -410,7 +410,7 @@ func (l *Loader) conditions() Conditions {
 
 // proveIdle runs s's proof on a thread in the platform's background mode.
 func proveIdle(s *modelfiles.Section) error {
-	done := backgroundThread()
+	done := BackgroundThread()
 	defer done()
 	return s.Prove(context.Background())
 }

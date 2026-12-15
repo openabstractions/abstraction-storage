@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	cas "github.com/openabstractions/abstraction-cas/go"
-	casapi "github.com/openabstractions/abstraction-cas/go/api"
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	contentdigest "github.com/openabstractions/abstraction-storage/go/digest"
 	"io"
@@ -74,7 +73,7 @@ func (w *writers) load() error {
 	if err != nil {
 		return fmt.Errorf("storage: read writer records: %w", err)
 	}
-	w.recordBase = current
+	w.saver = newRecordSaver(current)
 	if current.Data == nil {
 		return nil
 	}
@@ -185,12 +184,40 @@ func (w *writers) cleanStaging(digest string, size int64) error {
 	return nil
 }
 
-// saveLocked replaces the record file from its last observed value. A changed
-// file means another owner wrote it; every later save refuses the same way.
-// The caller holds w.mu.
+// saveLocked replaces the record file from its last observed value and
+// returns once the state is on disk. A changed file means another owner
+// wrote it; every later save refuses the same way. The caller holds w.mu
+// throughout.
 func (w *writers) saveLocked() error {
+	seq, err := w.offerLocked()
+	if err != nil {
+		return err
+	}
+	return w.saver.wait(w.recordStore, w.recordPath, seq)
+}
+
+// saveUnlocking is saveLocked for the busy paths: it releases w.mu while the
+// file is written, so other calls run and their saves join the same write.
+// It holds w.mu again when it returns.
+func (w *writers) saveUnlocking() error {
+	seq, err := w.offerLocked()
+	if err != nil {
+		return err
+	}
+	w.mu.Unlock()
+	err = w.saver.wait(w.recordStore, w.recordPath, seq)
+	w.mu.Lock()
+	if errors.Is(err, errRecordsChanged) || errors.Is(err, cas.ErrMoved) {
+		w.fenced = true
+	}
+	return err
+}
+
+// offerLocked queues the current records as the newest state. The caller
+// holds w.mu.
+func (w *writers) offerLocked() (uint64, error) {
 	if w.fenced {
-		return errors.New("storage: writer records changed")
+		return 0, errRecordsChanged
 	}
 	entries := make([]recordEntry, 0, len(w.records))
 	for key, rec := range w.records {
@@ -210,19 +237,12 @@ func (w *writers) saveLocked() error {
 	})
 	data, err := json.Marshal(recordFile{Profile: RecordProfile, Records: entries})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if len(data) > MaxRecordFileBytes {
-		return errors.New("storage: writer records exceed limit")
+		return 0, errors.New("storage: writer records exceed limit")
 	}
-	if err := w.recordStore.Write(w.recordPath, w.recordBase, data); err != nil {
-		if errors.Is(err, cas.ErrMoved) {
-			w.fenced = true
-		}
-		return err
-	}
-	w.recordBase = casapi.Value{Data: data}
-	return nil
+	return w.saver.offer(data)
 }
 
 // A replay cannot treat an unreadable or externally replaced record as absent.
@@ -235,7 +255,7 @@ func (w *writers) currentLocked() bool {
 	if err != nil {
 		return false
 	}
-	if (current.Data == nil) != (w.recordBase.Data == nil) || !bytes.Equal(current.Data, w.recordBase.Data) {
+	if !w.saver.current(current.Data) {
 		w.fenced = true
 		return false
 	}

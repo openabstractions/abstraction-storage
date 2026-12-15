@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openabstractions/abstraction-identity/fileid"
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
 	digestfmt "github.com/openabstractions/abstraction-storage/go/digest"
 	"github.com/openabstractions/abstraction-storage/go/modelfiles"
@@ -40,7 +41,8 @@ const (
 // archive also names the Entry holding the object and the Encodings its
 // units use beside stored, FillProven says a fill of it was proven
 // bit-exact against the object's digest once (FillProven), and Damaged says
-// a later proof of a fill from it found other bytes (MarkDamaged).
+// a later proof of a fill from it found other bytes (MarkDamaged,
+// MarkPlainDamaged).
 type Representation struct {
 	Kind       string   `json:"kind"`
 	Digest     string   `json:"digest"`
@@ -211,7 +213,7 @@ func (e CatalogueEntry) check() error {
 		}
 		switch r.Kind {
 		case KindPlain:
-			if r.Digest != e.Object || r.Size != e.Length || r.Entry != "" || len(r.Encodings) != 0 || r.FillProven || r.Damaged {
+			if r.Digest != e.Object || r.Size != e.Length || r.Entry != "" || len(r.Encodings) != 0 || r.FillProven {
 				return errors.New("a plain representation is not the object itself")
 			}
 		case KindArchive:
@@ -339,6 +341,24 @@ func (c *Catalogue) RecordPathRead(path, object string, size int64) error {
 	return c.record(object, size, true, Representation{Kind: KindPlain, Digest: object, Size: size, Path: filepath.Clean(path), Identity: identity})
 }
 
+// RecordPlain records the proven file at path, of digest object and size,
+// as a plain representation OA itself owns: a loader may fill from it at
+// once, and the settle pass removes it once a package's fill is proven and
+// no app reads it by path.
+func (c *Catalogue) RecordPlain(path, object string, size int64) error {
+	if !filepath.IsAbs(path) || !digestfmt.Valid(object) || size <= 0 {
+		return fmt.Errorf("modelpack: a plain file of %q at %q is out of bounds", object, path)
+	}
+	identity, err := identityOf(path)
+	if err != nil {
+		return err
+	}
+	if !sameIdentity(path, identity, size) {
+		return fmt.Errorf("%w: %s is no regular file of %d bytes", ErrCorrupt, path, size)
+	}
+	return c.record(object, size, false, Representation{Kind: KindPlain, Digest: object, Size: size, Path: filepath.Clean(path), Identity: identity})
+}
+
 // Choose is the representation a loader fills object from. byPath asks for
 // a file an engine reads by its path: the plain file. Otherwise an archive
 // admitted for object comes first, since its fill is the faster one; then
@@ -452,6 +472,52 @@ func (c *Catalogue) MarkDamaged(archive, object string) error {
 	return c.put(e)
 }
 
+// MarkPlainDamaged records that a proof of a load from the plain file at
+// path found other bytes than object's. The representation is passed over
+// from then on, and the runtime, which settles the catalogue, tells the
+// person and fetches the model again; the file itself stays. A file the
+// catalogue holds no representation of is first recorded as read by path
+// (RecordPathRead), since no download of OA's recorded it. A file marked
+// already is not written again, so the mark is told once.
+func (c *Catalogue) MarkPlainDamaged(path, object string, size int64) error {
+	at := func(e CatalogueEntry) int {
+		return slices.IndexFunc(e.Representations, func(r Representation) bool { return r.Kind == KindPlain && samePath(r.Path, path) })
+	}
+	e, ok := c.Lookup(object)
+	if !ok || at(e) < 0 {
+		if err := c.RecordPathRead(path, object, size); err != nil {
+			return err
+		}
+	}
+	unlock, err := c.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if e, ok = c.lookup(object); !ok {
+		return fmt.Errorf("modelpack: no catalogue entry of %s", object)
+	}
+	i := at(e)
+	if i < 0 {
+		return fmt.Errorf("modelpack: %s is no plain representation of %s", path, object)
+	}
+	if e.Representations[i].Damaged {
+		return nil
+	}
+	e.Representations[i].Damaged = true
+	return c.put(e)
+}
+
+// PlainDamaged reports that the plain file of object at path is marked
+// damaged (MarkPlainDamaged): a loader fills nothing from it until the
+// runtime replaces it.
+func (c *Catalogue) PlainDamaged(object, path string) bool {
+	e, ok := c.Lookup(object)
+	return ok && slices.ContainsFunc(e.Representations, func(r Representation) bool {
+		return r.Kind == KindPlain && r.Damaged && samePath(r.Path, path)
+	})
+}
+
 // lock serialises a read, change and write of an entry with every other
 // writer of the folder: this process's through c.mu, and other processes'
 // (the runtime's packer, a provider host's proven fill) through a lock on
@@ -539,7 +605,7 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 	if !e.Has(KindPlain) {
 		return nil, pending, nil
 	}
-	proven := slices.ContainsFunc(e.Representations, func(r Representation) bool {
+	at := slices.IndexFunc(e.Representations, func(r Representation) bool {
 		if r.Kind != KindArchive || !r.FillProven || r.Damaged {
 			return false
 		}
@@ -548,6 +614,7 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 		}
 		return !r.Damaged && sameIdentity(r.Path, r.Identity, r.Size)
 	})
+	proven := at >= 0
 	if !proven {
 		pending.Retry = c.policy.ReplacePlain && !e.PathReaders && slices.ContainsFunc(e.Representations, func(r Representation) bool {
 			return r.Kind == KindArchive && r.FillProven && !r.Damaged
@@ -607,6 +674,11 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 		// still to remove: a name nobody recorded keeps the file.
 		left := len(live)
 		for _, r := range live {
+			if err := fileid.LocalPath(r.Path); err != nil {
+				keeps("modelpack: %s keeps its plain file %s: %v", e.Object, r.Path, err)
+				kept = append(kept, r)
+				continue
+			}
 			if err := removePlain(r, left); err != nil {
 				c.o.Logf("modelpack: %s keeps its plain file %s: %v", e.Object, r.Path, err)
 				if !errors.Is(err, os.ErrNotExist) {
@@ -616,7 +688,8 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 				continue
 			}
 			left--
-			c.o.Logf("modelpack: %s: the plain file %s was removed; its proven package replaces it", e.Object, r.Path)
+			c.o.Logf("modelpack: %s: the plain file %s (%d bytes) was removed; package %s at %s, whose fill was proven bit-exact against the object, replaces it",
+				e.Object, r.Path, r.Size, e.Representations[at].Digest, e.Representations[at].Path)
 			removed = append(removed, r.Path)
 		}
 	}
@@ -741,4 +814,25 @@ func (c *Catalogue) Packaged(adm *Admissions) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// Held lists the objects OA's own model store holds for a loader now: each
+// entry no app reads by path whose admitted package is fill-proven
+// (Packaged), or whose plain file Choose answers.
+func (c *Catalogue) Held(adm *Admissions) ([]string, error) {
+	packaged, err := c.Packaged(adm)
+	entries, eerr := c.Entries()
+	if eerr != nil {
+		return packaged, errors.Join(err, eerr)
+	}
+	out := packaged
+	for _, e := range entries {
+		if e.PathReaders || slices.Contains(out, e.Object) {
+			continue
+		}
+		if r, ok := c.Choose(adm, e.Object, true); ok && r.Kind == KindPlain {
+			out = append(out, e.Object)
+		}
+	}
+	return out, err
 }

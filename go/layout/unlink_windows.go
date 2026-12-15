@@ -26,6 +26,18 @@ var forceClearing bool
 // under the same handle, marks the name for deletion and sets the mark back
 // before the handle closes and the name goes.
 func Unlink(path string) error {
+	return unlink(path, nil)
+}
+
+// UnlinkSame is Unlink for the file held open as held: it removes path only
+// while the name still leads to that file, and the delete goes through the
+// handle whose identity was compared, so a file put under the name meanwhile
+// stays. A name that leads elsewhere is ErrChanged.
+func UnlinkSame(path string, held *os.File) error {
+	return unlink(path, held)
+}
+
+func unlink(path string, held *os.File) error {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return &os.PathError{Op: "unlink", Path: path, Err: err}
@@ -37,6 +49,15 @@ func Unlink(path string) error {
 		return &os.PathError{Op: "unlink", Path: path, Err: err}
 	}
 	defer windows.CloseHandle(h)
+	if held != nil {
+		same, err := sameFile(h, windows.Handle(held.Fd()))
+		if err != nil {
+			return &os.PathError{Op: "unlink", Path: path, Err: err}
+		}
+		if !same {
+			return &os.PathError{Op: "unlink", Path: path, Err: ErrChanged}
+		}
+	}
 	if !forceClearing {
 		flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS |
 			windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
@@ -107,4 +128,16 @@ func unlinkError(path string, err error) error {
 		return nil
 	}
 	return &os.PathError{Op: "unlink", Path: path, Err: err}
+}
+
+func sameFile(a, b windows.Handle) (bool, error) {
+	var first, second windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(a, &first); err != nil {
+		return false, err
+	}
+	if err := windows.GetFileInformationByHandle(b, &second); err != nil {
+		return false, err
+	}
+	return first.VolumeSerialNumber == second.VolumeSerialNumber && first.FileIndexHigh == second.FileIndexHigh &&
+		first.FileIndexLow == second.FileIndexLow, nil
 }

@@ -5,5 +5,6 @@
   "retry_after_ms": 600000,
   "measure_tries": 5,
   "lease_resource": "memory",
-  "replace_plain": false
+  "replace_plain": false,
+  "min_encoded_share": 0.5
 }

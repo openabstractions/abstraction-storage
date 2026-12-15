@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"slices"
@@ -69,6 +70,10 @@ type removal struct {
 	seen    map[string]bool
 	fenced  bool
 	now     func() time.Time
+	// wait sleeps d or until ctx ends.
+	wait func(ctx context.Context, d time.Duration) error
+	// session names the caller's process for the life of that process.
+	session func(*identity.Peer) string
 	events  modelEvents
 }
 
@@ -82,6 +87,8 @@ type removalObservation struct {
 	at      time.Time
 	proof   storage.RemovalProof
 	sources []string
+	// last is the latest observation that completed the pair.
+	last time.Time
 }
 
 func (h *Component) EnableRemoval(options RemovalOptions) error {
@@ -95,7 +102,7 @@ func (h *Component) EnableRemoval(options RemovalOptions) error {
 		options.WithoutLease == nil || options.Records == nil || !filepath.IsAbs(options.RecordPath) || options.Grace <= 0 {
 		return errors.New("storage: removal requires the owning store, verification, policies and records")
 	}
-	r := &removal{store: store, options: options, now: time.Now, first: make(map[string]removalObservation), seen: make(map[string]bool)}
+	r := &removal{store: store, options: options, now: time.Now, wait: sleepFor, session: peerSession, first: make(map[string]removalObservation), seen: make(map[string]bool)}
 	if options.InlineAnswer != nil && options.CompleteInline == nil {
 		return errors.New("storage: inline removal requires a completion owner")
 	}
@@ -172,14 +179,68 @@ func (c removalReceiver) Remove(target string) (api.RemoveResult, error) {
 		if ticket, ok := c.openModelTicket(target); ok {
 			return c.removeModel(ticket)
 		}
-		return api.RemoveResult{Outcome: api.RemoveOutcomeForbidden, Holders: []api.Holder{}}, nil
+		// An aged ticket of this issuer still names the file the person
+		// chose. The click is decided by a pair of checks made after it,
+		// and only while the file is still the one the ticket names.
+		aged, ok := c.openTicketAnyAge(target)
+		if !ok || c.removal.session(c.peer) == "" {
+			return api.RemoveResult{Outcome: api.RemoveOutcomeForbidden, Holders: []api.Holder{}}, nil
+		}
+		c.removal.mu.Lock()
+		delete(c.removal.first, aged.digest)
+		c.removal.mu.Unlock()
+		aged.expires = c.removal.now().Add(removalTicketLifetime).UnixNano()
+		ticket = aged
 	}
-	return c.checkFor(ticket.digest, true, ticket, nil)
+	// A pair that is missing or aged is observed again within the caller's
+	// time: the removal waits for the fresh pair and is then decided by it.
+	for {
+		var eligible removalEligibility
+		result, err := c.checkFor(ticket.digest, true, ticket, &eligible)
+		if err != nil || result.Outcome != api.RemoveOutcomeUnavailable || eligible.pairDue <= 0 {
+			return result, err
+		}
+		if c.removal.wait(c.ctx, eligible.pairDue) != nil {
+			return result, nil
+		}
+	}
+}
+
+// peerSession is the caller's process and its start: the Panel window
+// that listed a row. Empty when the process is not known.
+func peerSession(peer *identity.Peer) string {
+	if peer == nil || !peer.Process.Known() {
+		return ""
+	}
+	p, _ := peer.Process.Get()
+	return processSession(p)
+}
+
+// processSession names one process for its life: its pid and start.
+func processSession(p identity.Process) string {
+	if p.Recycled || p.PID <= 0 || p.StartTime.IsZero() {
+		return ""
+	}
+	return fmt.Sprintf("%d/%d", p.PID, p.StartTime.UnixNano())
+}
+
+func sleepFor(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type removalEligibility struct {
 	proof      storage.RemovalProof
 	needsAdmin bool
+	// pairDue is how long until the object's next check completes a pair,
+	// when the check answered unavailable only for want of one.
+	pairDue time.Duration
 }
 
 func (c removalReceiver) checkFor(target string, remove bool, ticket removalTicket, eligible *removalEligibility) (api.RemoveResult, error) {
@@ -253,12 +314,26 @@ func (c removalReceiver) checkFor(target string, remove bool, ticket removalTick
 		}
 		if len(r.first) < maxRemovalTargets {
 			r.first[target] = removalObservation{at: now, proof: proof, sources: sources}
+			if eligible != nil {
+				eligible.pairDue = r.options.Grace
+			}
 		}
 		return result(api.RemoveOutcomeUnavailable)
 	}
 	if started.Sub(first.at) < r.options.Grace {
+		if eligible != nil {
+			eligible.pairDue = r.options.Grace - now.Sub(first.at)
+		}
 		return result(api.RemoveOutcomeUnavailable)
 	}
+	// A pair past half its life moves on: its later observation, at least
+	// Grace old and of the same object and sources, becomes the first, and
+	// this one completes the pair. Both are observations that happened.
+	if !first.last.IsZero() && now.Sub(first.at) > 5*r.options.Grace && now.Sub(first.last) >= r.options.Grace {
+		first.at = first.last
+	}
+	first.last = now
+	r.first[target] = first
 	if r.options.InlineAnswer == nil && (r.data.Observed[target] || r.seen[target]) {
 		if !remove {
 			return result(api.RemoveOutcomeUnavailable)

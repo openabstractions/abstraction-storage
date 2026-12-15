@@ -28,6 +28,10 @@ func clearReadOnly(path string) error {
 // readOnly reports whether path is a regular file without the owner's write
 // permission: the mark Commit puts on a reservation once its bytes are flushed.
 func readOnly(path string) bool {
-	info, err := os.Lstat(path)
+	info, err := statReservation(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0
 }
+
+// statReservation looks at a reservation another writer may change at any
+// moment; tests replace it to place the other writer's step between two looks.
+var statReservation = os.Lstat

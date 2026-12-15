@@ -13,11 +13,11 @@ const (
 	threadModeBackgroundEnd   = 0x00020000
 )
 
-// backgroundThread puts the calling goroutine's thread into Windows'
+// BackgroundThread puts the calling goroutine's thread into Windows'
 // background processing mode, which lowers its CPU, disk and memory
 // priority, so a proof yields to the person's own work. The returned
 // function leaves the mode and releases the thread.
-func backgroundThread() func() {
+func BackgroundThread() func() {
 	runtime.LockOSThread()
 	thread, err := windows.GetCurrentThread()
 	if err != nil {

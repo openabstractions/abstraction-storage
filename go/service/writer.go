@@ -191,7 +191,7 @@ type writers struct {
 	records     map[string]*requestRecord
 	recordStore casapi.Store
 	recordPath  string
-	recordBase  casapi.Value
+	saver       *recordSaver
 	closed      bool
 	fenced      bool
 	now         func() time.Time
@@ -514,7 +514,7 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 	previousExpiry := rec.expires
 	rec.handle, rec.expires = u.handle, w.now().Add(RequestRetention)
 	// The identity is durable before any provider lookup or staging effect.
-	if err := w.saveLocked(); err != nil {
+	if err := w.saveUnlocking(); err != nil {
 		delete(w.uploads, u.handle)
 		delete(w.digests, digest)
 		if created {
@@ -806,7 +806,7 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 	}
 	previous := rec.expires
 	rec.stored, rec.expires, rec.publishedFile = &stored, w.now().Add(RequestRetention), publishedFile
-	if err := w.saveLocked(); err != nil {
+	if err := w.saveUnlocking(); err != nil {
 		rec.stored, rec.expires, rec.publishedFile = nil, previous, ""
 		w.mu.Unlock()
 		return drop("unavailable", false)

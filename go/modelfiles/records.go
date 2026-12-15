@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,10 +20,39 @@ import (
 // SpanRecord is OA's own record of an object (INF-MS7): its "sha256:"
 // digest, its length and the hex SHA-256 of each ChunkSize span of its
 // bytes, made when OA hashed every byte of the object.
+//
+// Bindings are the FileBindings of the files a hash read the object's
+// bytes from, one per file: a reader trusts the record for a file only
+// while the file reads one of them (Holds). Two copies of a model each keep
+// their own.
 type SpanRecord struct {
-	Digest string   `json:"digest"`
-	Length int64    `json:"length"`
-	Spans  []string `json:"spans"`
+	Digest   string   `json:"digest"`
+	Length   int64    `json:"length"`
+	Spans    []string `json:"spans"`
+	Bindings []string `json:"bindings,omitempty"`
+}
+
+// Holds reports that binding is one the record was proven for.
+func (r SpanRecord) Holds(binding string) bool {
+	return binding != "" && slices.Contains(r.Bindings, binding)
+}
+
+// bindingFile is the part of a binding that names the file, without the
+// stamp a write changes: the record keeps one binding per file.
+func bindingFile(b string) string {
+	if f := strings.SplitN(b, ":", 4); len(f) == 4 {
+		return strings.Join(f[:3], ":")
+	}
+	return b
+}
+
+// BindingJournaled reports that a binding changes with every write of its
+// file: a POSIX one, whose change time no program sets, or a Windows one
+// carrying its file system's change journal. A binding without, as on
+// exFAT and FAT, can read the same after a write that puts its size and
+// time back.
+func BindingJournaled(b string) bool {
+	return strings.HasPrefix(b, "posix:") || strings.Contains(b, ":usn:")
 }
 
 // recordFile is a record as stored, bound to the span size it was made with.
@@ -113,12 +144,16 @@ func (r *SpanRecords) path(digest string) (string, error) {
 // span size or holds the wrong number of spans, is answered as none: the
 // next fill hashes the whole object again.
 func (r *SpanRecords) Lookup(digest string) (SpanRecord, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.lookup(digest)
+}
+
+func (r *SpanRecords) lookup(digest string) (SpanRecord, bool) {
 	p, err := r.path(digest)
 	if err != nil {
 		return SpanRecord{}, false
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	f, err := os.Open(p)
 	if err != nil {
 		return SpanRecord{}, false
@@ -137,9 +172,10 @@ func (r *SpanRecords) Lookup(digest string) (SpanRecord, bool) {
 	return rf.SpanRecord, true
 }
 
-// Put writes rec, replacing any record of the same digest. Only OA's own
-// hashing makes a record: a fill that hashed every byte, and a packer that
-// hashed the object it packed.
+// Put writes rec, replacing any record of the same digest. A record of the
+// same spans keeps its bindings, except an older one of a file rec names
+// again. Only OA's own hashing makes a record: a fill that hashed every
+// byte, and a packer that hashed the object it packed.
 func (r *SpanRecords) Put(rec SpanRecord) error {
 	if err := rec.check(); err != nil {
 		return err
@@ -148,12 +184,18 @@ func (r *SpanRecords) Put(rec SpanRecord) error {
 	if err != nil {
 		return err
 	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if old, ok := r.lookup(rec.Digest); ok && old.Length == rec.Length && slices.Equal(old.Spans, rec.Spans) {
+		kept := slices.DeleteFunc(slices.Clone(old.Bindings), func(b string) bool {
+			return slices.ContainsFunc(rec.Bindings, func(n string) bool { return bindingFile(n) == bindingFile(b) })
+		})
+		rec.Bindings = append(kept, rec.Bindings...)
+	}
 	data, err := json.Marshal(recordFile{Version: 1, Span: ChunkSize, SpanRecord: rec})
 	if err != nil {
 		return err
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	tmp, err := os.CreateTemp(r.dir, tempPrefix+"*")
 	if err != nil {
 		return err

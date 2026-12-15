@@ -341,6 +341,11 @@ service/transport refusal, with content state held by its Go owner.
   denied it. Every removal runs under a ticket bound to the object as the
   check observed it, records the person's click in the Asks book before any
   file goes, and holds no lease the resource service grants on its digest.
+  A ticket that aged since its check still names its object: the removal is
+  then decided by a fresh pair of checks made after the click, within the
+  caller's time, and removes nothing unless the object is still the one the
+  ticket names. A ticket is bound to the process that listed its row: once
+  that Panel window closes, its tickets remove nothing.
   A model file is removed by its store's owner under the lock the model
   catalogue's settle pass takes (provider kit INF-MP16), so the two never
   both decide over one file: each plain file goes with every recorded name,

@@ -7,9 +7,10 @@ import (
 	"errors"
 	"io"
 	"os"
-	"runtime"
 	"sync"
 	"time"
+
+	"github.com/openabstractions/abstraction-storage/go/layout"
 )
 
 // ownerSuffix names a reservation's owner record: <reservation>.owner.
@@ -149,13 +150,9 @@ func stopped(reservation string, now time.Time) bool {
 // removeIfPresent removes path, clearing a read-only mark first on Windows.
 // A file already gone is success.
 func removeIfPresent(path string) error {
-	if runtime.GOOS == "windows" {
-		// Windows refuses to delete a read-only file. POSIX unlinks without
-		// the file's write bit, so a name sharing a blob's inode never makes
-		// the blob or its lent links writable.
-		_ = clearReadOnly(path)
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+	// layout.Unlink deletes a read-only name and keeps the mark on the
+	// file's other names: a blob and its lent links stay read-only.
+	if err := layout.Unlink(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 	return nil

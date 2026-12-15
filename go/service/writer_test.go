@@ -39,10 +39,20 @@ func (s *countedStore) Commit(r storage.Ref) error {
 // state volume would.
 type flakyRecords struct {
 	casapi.Store
-	fail atomic.Bool
+	fail   atomic.Bool
+	writes atomic.Int64
+	// hold, when set, makes the next write report on entered and wait for
+	// the channel it receives.
+	hold    atomic.Pointer[chan struct{}]
+	entered chan struct{}
 }
 
 func (s *flakyRecords) Write(path string, base casapi.Value, data []byte) error {
+	s.writes.Add(1)
+	if held := s.hold.Swap(nil); held != nil {
+		s.entered <- struct{}{}
+		<-*held
+	}
 	if s.fail.Load() {
 		return errors.New("record volume unavailable")
 	}
