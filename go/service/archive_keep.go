@@ -207,13 +207,7 @@ func (c archiveKeepCall) serve(request ArchiveKeepRequest) ArchiveKeepReply {
 		}
 		if _, err := m.Observe(c.ctx, request.Digest); err != nil {
 			// A removal that took the file answers once it ends.
-			if _, removal := r.events.removal(request.Digest, r.now()); removal != "" {
-				select {
-				case <-changed:
-				case <-c.ctx.Done():
-				}
-			}
-			if ended, _ := r.events.removal(request.Digest, r.now()); ended != nil {
+			if ended := c.removalEnd(request.Digest); ended != nil {
 				return *ended
 			}
 			if errors.Is(err, fs.ErrNotExist) {
@@ -242,6 +236,10 @@ func (c archiveKeepCall) serve(request ArchiveKeepRequest) ArchiveKeepReply {
 			return *ended
 		}
 		if err != nil {
+			// The removal can take the file between the two reads.
+			if ended := c.removalEnd(request.Digest); ended != nil {
+				return *ended
+			}
 			return ArchiveKeepReply{Outcome: "unavailable"}
 		}
 		return ArchiveKeepReply{Outcome: "answered", State: state.State, Token: state.Token, Done: state.Done, Total: state.Total, Removal: removal}
@@ -273,6 +271,24 @@ func (c archiveKeepCall) serve(request ArchiveKeepRequest) ArchiveKeepReply {
 		return ArchiveKeepReply{Outcome: ArchiveKeepVerifying}
 	}
 	return ArchiveKeepReply{Outcome: "invalid"}
+}
+
+// removalEnd waits within the call for the digest's running removal and
+// takes its outcome; nil when none runs or the call ends first.
+func (c archiveKeepCall) removalEnd(digest string) *ArchiveKeepReply {
+	r := c.removal
+	for {
+		changed := r.events.next(digest)
+		ended, removal := r.events.removal(digest, r.now())
+		if ended != nil || removal == "" {
+			return ended
+		}
+		select {
+		case <-changed:
+		case <-c.ctx.Done():
+			return nil
+		}
+	}
 }
 
 // proveAndRemove removes an answered model file once its archive copy
