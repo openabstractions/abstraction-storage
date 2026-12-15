@@ -3,11 +3,11 @@
 package service
 
 import (
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func TestFIFORefusesWithoutOpening(t *testing.T) {
@@ -25,7 +25,7 @@ func TestFIFORefusesWithoutOpening(t *testing.T) {
 		if outcome != "unsupported" {
 			t.Fatal(outcome)
 		}
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		fd, _ := syscall.Open(path, syscall.O_RDWR|syscall.O_NONBLOCK, 0)
 		if fd >= 0 {
 			syscall.Close(fd)

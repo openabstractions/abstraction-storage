@@ -544,3 +544,33 @@ func TestOwnerHostNamesTheMachine(t *testing.T) {
 		t.Fatalf("owner host %q", host)
 	}
 }
+
+// A second writer commits while another reads its owner record. The blob is
+// there, so the commit succeeds whatever the reader holds open.
+func TestALateCommitSucceedsWhileItsOwnerRecordIsRead(t *testing.T) {
+	store, err := NewContentStore("test", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := []byte("bytes two writers deliver")
+	digest := digestFor(body)
+	var refs [2]Ref
+	for i := range refs {
+		if refs[i], err = store.Reserve(digest, int64(len(body))); err != nil {
+			t.Fatal(err)
+		}
+		writeReserved(t, store, refs[i], body)
+	}
+	if err := store.Commit(refs[0]); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(store.Path(refs[1]) + ownerSuffix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if err := store.Commit(refs[1]); err != nil {
+		t.Fatal(err)
+	}
+	requireBlob(t, store, digest, body)
+}

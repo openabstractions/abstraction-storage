@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 )
@@ -36,7 +37,7 @@ func TestComposeListsTheSourcesThatAnswered(t *testing.T) {
 		{Program: "slow-inventoryd", Stores: []string{"huggingface"}, Reader: slow},
 		{Program: "inventoryd", Stores: []string{"lmstudio"}, Reader: fast},
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	start := time.Now()
 	composed, err := Compose(ctx, designated)

@@ -146,6 +146,15 @@ func (c *ContentStore) discard(path string) error {
 	return nil
 }
 
+// dropLate removes the reservation of a writer whose digest is already
+// committed. What another reader holds open stays, with a log line, and goes
+// with the next recovery: the bytes are kept either way.
+func (c *ContentStore) dropLate(r Ref, from string) {
+	if err := c.discard(from); err != nil {
+		log.Printf("storage: %s: a late reservation of committed sha256:%s stays: %v", c.name, hexOf(r.Digest), err)
+	}
+}
+
 // commitReserved publishes one writer's reservation under its digest. It
 // acts on that reservation alone. When the blob already exists it discards
 // the reservation and acknowledges the blob.
@@ -159,7 +168,8 @@ func (c *ContentStore) commitReserved(r Ref, from string) error {
 		return fmt.Errorf("%w: reading the reservation of %s: %v", ErrUnavailable, r.Digest, err)
 	}
 	if _, ok := c.Find(r.Digest); ok {
-		return errors.Join(c.discard(from), c.acknowledge(r))
+		c.dropLate(r, from)
+		return c.acknowledge(r)
 	}
 	if err := flushOwn(from); err != nil {
 		return fmt.Errorf("%w: flushing %s: %v", ErrUnavailable, r.Digest, err)
@@ -173,7 +183,8 @@ func (c *ContentStore) commitReserved(r Ref, from string) error {
 	if err := publishExclusive(from, to); err != nil {
 		if _, ok := c.Find(r.Digest); ok || errors.Is(err, fs.ErrExist) {
 			// Another writer committed the digest first.
-			return errors.Join(c.discard(from), c.acknowledge(r))
+			c.dropLate(r, from)
+			return c.acknowledge(r)
 		}
 		if reservationGone(from) {
 			return fmt.Errorf("%w: the reservation of %s is gone", ErrUnavailable, r.Digest)

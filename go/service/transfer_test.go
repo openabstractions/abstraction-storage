@@ -9,6 +9,7 @@ import (
 	"fmt"
 	casapi "github.com/openabstractions/abstraction-cas/go/api"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
@@ -19,7 +20,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 // The Go helpers write a file and bytes under their own digests and read them
@@ -56,7 +56,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	if err := h.EnableWriter(allow, 1<<20, casapi.BoundedFileStore{MaxBytes: MaxRecordFileBytes}, filepath.Join(dir, "records.json")); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- h.Serve(ctx) }()

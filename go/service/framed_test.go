@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	"github.com/openabstractions/abstraction-identity/listen"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	storageapi "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
@@ -63,7 +64,7 @@ func TestFramedStorageAndInstalledCPP(t *testing.T) {
 				if e != nil {
 					t.Error(e)
 				}
-			case <-time.After(5 * time.Second):
+			case <-testwait.After(t):
 				t.Fatal("service did not drain")
 			}
 		}
@@ -74,7 +75,7 @@ func TestFramedStorageAndInstalledCPP(t *testing.T) {
 			stop()
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := testwait.ContextFrom(t, context.Background())
 	defer cancel()
 	c := client.NewWithTransport(listen.FrameClient{Endpoint: endpoint})
 	opened, e := storageapi.NewContentReaderClient(c.Transport().WithContext(ctx)).Open(digest)

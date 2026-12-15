@@ -4,10 +4,10 @@ import (
 	"context"
 	"path/filepath"
 	"testing"
-	"time"
 
 	casapi "github.com/openabstractions/abstraction-cas/go/api"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 )
@@ -108,7 +108,7 @@ func TestComponentCloseCancelsComposedPolicyCall(t *testing.T) {
 	go func() { result, _ := reader.Open(named([]byte("private"))); done <- result }()
 	select {
 	case <-entered:
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("policy did not start")
 	}
 	if err := c.Close(); err != nil {
@@ -119,7 +119,7 @@ func TestComponentCloseCancelsComposedPolicyCall(t *testing.T) {
 		if result.Outcome != api.OpenOutcomeUnavailable {
 			t.Fatalf("close outcome: %+v", result)
 		}
-	case <-time.After(2 * time.Second):
+	case <-testwait.After(t):
 		t.Fatal("close did not cancel policy")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	identity "github.com/openabstractions/abstraction-identity"
+	"github.com/openabstractions/abstraction-identity/go/testwait"
 	storage "github.com/openabstractions/abstraction-storage/go"
 	"os"
 	"path/filepath"
@@ -35,7 +36,7 @@ func TestResourceDetectsSameSizeRewriteWithRestoredTime(t *testing.T) {
 	h := opened.Resource.Handle
 	v := r.resources[h]
 	before := v.stamp
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := testwait.Deadline(t)
 	for {
 		if err := os.WriteFile(path, []byte(strings.Repeat("x", int(v.initial.Size()))), 0600); err != nil {
 			t.Fatal(err)
@@ -157,7 +158,7 @@ func TestResourceLimitsShutdownAndNoCallbackGlobalLock(t *testing.T) {
 	go func() { r.close(); close(closed) }()
 	select {
 	case <-closed:
-	case <-time.After(time.Second):
+	case <-testwait.After(t):
 		t.Fatal("policy held global lock")
 	}
 	close(release)
