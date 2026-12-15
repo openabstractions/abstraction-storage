@@ -56,6 +56,30 @@ func RecordsLog() (string, error) { return recordsLog(Current(), os.UserCacheDir
 // macOS and $XDG_DATA_HOME (default ~/.local/share) on Linux.
 func LocalAppData() (string, error) { return localAppData(Current()) }
 
+// AccountInstallRoot is the folder a per-account install puts
+// OpenAbstractions' own programs in: Programs\OpenAbstractions in the
+// LocalAppData known folder on Windows, $HOME/.local/lib/openabstractions on
+// Linux. macOS has none and refuses.
+func AccountInstallRoot() (string, error) { return accountInstallRoot(Current()) }
+
+func accountInstallRoot(p Platform) (string, error) {
+	switch familyOf(p.GOOS) {
+	case windowsFamily:
+		local, _, err := WindowsAccountFolders(p)
+		if err != nil {
+			return "", err
+		}
+		return join(p.GOOS, local, "Programs", "OpenAbstractions"), nil
+	case xdgFamily:
+		home, err := homeOf(p)
+		if err != nil {
+			return "", err
+		}
+		return join(p.GOOS, home, ".local", "lib", Name), nil
+	}
+	return "", refuse(UnsupportedPlatform, "", "no per-account install folder on %s", p.GOOS)
+}
+
 func accountData(p Platform, windowsLocal func() (string, error)) (string, error) {
 	if familyOf(p.GOOS) == windowsFamily {
 		return windowsLocal()

@@ -74,6 +74,28 @@ func TestAccountDataTable(t *testing.T) {
 	}
 }
 
+func TestAccountInstallRoot(t *testing.T) {
+	home := func(v string) func(string) string { return fakeEnv(map[string]string{"HOME": v}) }
+	for _, c := range []struct {
+		name string
+		p    Platform
+		want string
+	}{
+		{"linux", Platform{GOOS: "linux", Getenv: home("/home/person")}, "/home/person/.local/lib/openabstractions"},
+		{"linux without a home", Platform{GOOS: "linux", Getenv: home("")}, ""},
+		{"linux with a relative home", Platform{GOOS: "linux", Getenv: home("person")}, ""},
+		{"darwin", Platform{GOOS: "darwin", Getenv: home("/Users/person")}, ""},
+		{"windows", Platform{GOOS: "windows", Known: func(name string) (string, error) {
+			return `C:\Users\person\AppData\` + map[string]string{"LocalAppData": "Local", "RoamingAppData": "Roaming"}[name], nil
+		}}, `C:\Users\person\AppData\Local\Programs\OpenAbstractions`},
+	} {
+		got, err := accountInstallRoot(c.p)
+		if got != c.want || (err == nil) != (c.want != "") {
+			t.Errorf("%s: %q, %v; want %q", c.name, got, err, c.want)
+		}
+	}
+}
+
 func TestAccountDataRefusesWithoutAnAbsoluteHome(t *testing.T) {
 	windowsLocal := func() (string, error) { return "", errors.New("unused") }
 	for _, goos := range []string{"darwin", "linux"} {
