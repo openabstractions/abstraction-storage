@@ -91,6 +91,9 @@ func (h *Host) Close() error {
 	return e
 }
 
+// Context ends when the component closes.
+func (c *Component) Context() context.Context { return c.ctx }
+
 // Close stops admission and closes retained handles and staging files.
 func (c *Component) Close() error {
 	c.once.Do(func() {

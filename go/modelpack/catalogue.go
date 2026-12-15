@@ -292,7 +292,7 @@ func (c *Catalogue) record(object string, length int64, pathReaders bool, reps .
 	e.PathReaders = e.PathReaders || pathReaders
 	for _, r := range reps {
 		i := slices.IndexFunc(e.Representations, func(old Representation) bool {
-			return old.Kind == r.Kind && strings.EqualFold(old.Path, r.Path)
+			return old.Kind == r.Kind && samePath(old.Path, r.Path)
 		})
 		if i < 0 {
 			e.Representations = append(e.Representations, r)
@@ -373,7 +373,7 @@ func choosable(adm *Admissions, object string, r Representation) bool {
 	}
 	if r.Kind == KindArchive {
 		a, ok := adm.Lookup(r.Digest, object)
-		return ok && strings.EqualFold(a.Path, r.Path)
+		return ok && samePath(a.Path, r.Path)
 	}
 	return true
 }

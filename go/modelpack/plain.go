@@ -8,13 +8,14 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	digestfmt "github.com/openabstractions/abstraction-storage/go/digest"
 	"github.com/openabstractions/abstraction-storage/go/modelfiles"
+
+	"github.com/openabstractions/abstraction-identity/fileid"
 )
 
 // A plain file that left (INF-MP16, "A plain file that left"; rulings
@@ -344,12 +345,8 @@ func (l *Loader) ReadsByPathAt(path, engine string) {
 	}
 }
 
-// samePath reports two cleaned absolute paths that name one file: equal
-// ignoring case on Windows, equal elsewhere.
+// samePath reports two cleaned absolute paths that name one file, as
+// fileid compares path names.
 func samePath(a, b string) bool {
-	a, b = filepath.Clean(a), filepath.Clean(b)
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
+	return fileid.SamePathName(filepath.Clean(a), filepath.Clean(b))
 }

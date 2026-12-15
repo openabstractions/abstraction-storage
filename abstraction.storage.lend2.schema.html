@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenAbstractions — schema</title>
+<link rel="stylesheet" href="style.css">
+
+<main>
+<nav class="site" aria-label="Primary navigation"><a class="name" href="index.html">OpenAbstractions</a>
+<a href="adopt.html">Adopt</a><a href="cases.html">Cases</a><a href="whats-new.html">What's new</a><span class="nav-devs-label">for developers</span><a href="reference.html">Reference</a><a href="coverage.html">Coverage</a><a href="catalogue.html">Catalogue</a><a href="https://github.com/openabstractions">GitHub</a></nav>
+
+
+<h1>Schema</h1>
+<p class="lead">Use this reference to inspect fields, methods, accepted values and failure outcomes. For setup and working examples, start with the <a href="reference.html">API guide</a>.</p>
+<p>Definition: <code>abstraction.storage.lend2</code></p>
+<nav aria-label="Schema sections" class="meta"><a href="#service-Lending">Lending</a> · <a href="#types">Types</a> · <a href="#structs">Fields</a> · <a href="#enums">Enumerations</a> · <a href="#constants">Constants</a> · <a href="#encoding">Encoding</a> · <a href="#refusals">Refusals</a></nav>
+<h2 id="service-Lending">Service <code>Lending</code> <span class="tag">[DEF-S1]</span></h2>
+<p>Storage lends stored content to a process, served by the residency provider (oa:residency). The provider listens on the shared identity-bound transport. A call whose peer identity could not be obtained fails with caller_unavailable, insufficient program proof with identity_required. Only registered provider programs receive handles; no application receives a handle.</p>
+<p>Wire identity: <code>abstraction.storage/lend@2</code></p>
+<p>Handler error codes, declared by <code>lending_error_codes</code>: <code>caller_unavailable</code>, <code>identity_required</code>. Generated bindings name each as a ServiceErrorCode member beside the dispatcher's own codes.</p>
+<p>Frames carry version, service, method and typed arguments. Transport owns framing, associated exchanges, deadlines and connections. Unknown version/service/method and malformed arguments are rejected before invoking a handler. One-way WriteFrame success means local submission, not remote acceptance or persistence.</p>
+<p>Request-response methods use ExchangeFrame. Replies carry version, service, method, ok and payload; success payload contains typed value (or an empty object for void). Error payload contains nonempty code and message, which may be empty. ServiceError preserves unknown codes. Unexpected handler failures become internal without private details; invalid results become invalid_result. Clients validate reply identity and result before exposing it. A malformed frame or transport failure remains a local error; the transport must associate each response with its exchange. C++ dispatchers are pure protocol bindings, not listening servers.</p>
+<p>Lend stored content to the process the caller is about to launch or already supervises. store and object name the content: a manifest id, the store&#39;s name for a manifest, or an object locator, and never a path; an empty store takes any store holding a content-addressed object. A manifest is lent as one part per entry, by role; one object is lent as one part. program names the holding process&#39;s program in the holder vocabulary. accepts lists the deliveries the process takes, in order of preference; each part uses the first one the lender can make, or the call answers no_acceptable_delivery. devices lists the device handle types the process imports. Gated by abstraction.storage/lend on the object and the program. Content no store holds is unknown_object; busy is a holding being filled for another caller past the caller&#39;s deadline.</p>
+<h3><code>Lend</code></h3><p><code>request-response</code> <code>LendResult</code> · no idempotency or replay guarantee <span class="tag">[DEF-S3]</span></p><ul>
+<li>Argument 1: <code>string</code> <code>store</code> (required; length ..128 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>string</code> <code>object</code> (required; length 1..256 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 3: <code>string</code> <code>program</code> (required; length 1..128 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 4: <code>list&lt;Delivery&gt;</code> <code>accepts</code> (required; length 1..6 entries; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 5: <code>list&lt;DeviceHandle&gt;</code> <code>devices</code> (required; length ..7 entries; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 6: <code>string</code> <code>resource_lease</code> (required; length ..128 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
+<p>End a loan before its process releases it: the lender closes its end of the lease, removes any link or copy the loan placed and drops the ledger row. A loan also ends when the process closes its lease end, by release or by exit. Only the caller that took a loan returns it.</p>
+<h3><code>Return</code></h3><p><code>request-response</code> <code>ReturnResult</code> · idempotent</p><ul>
+<li>Argument 1: <code>string</code> <code>loan</code> (required; length 1..64 UTF-8 bytes; pattern ascii_name; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
+<p>The caller&#39;s loans in force. limit is 1..64. Continuations are at most 256 bytes and name a retained page position; an unknown one is invalid.</p>
+<h3><code>Loans</code></h3><p><code>request-response</code> <code>LoanPage</code> · readonly</p><ul>
+<li>Argument 1: <code>string</code> <code>continuation</code> (required; length ..256 UTF-8 bytes; pattern ascii_name; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>i64</code> <code>limit</code> (required; range 1..64; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
+<h2 id="encoding">Encoding <span class="tag">[DEF-E1]</span></h2>
+<div class="wrap"><table>
+<thead><tr><th>setting</th><th>value</th><th>rule</th></tr></thead>
+<tbody>
+<tr><td><code>escape</code></td><td><code>minimal</code></td><td><span class="tag">[DEF-E2]</span></td></tr>
+<tr><td><code>indent</code></td><td><code>2</code></td><td><span class="tag">[DEF-E3]</span></td></tr>
+<tr><td><code>map_keys</code></td><td><code>utf8-bytes</code></td><td><span class="tag">[DEF-E4]</span></td></tr>
+<tr><td><code>numbers</code></td><td><code>integer-decimal</code></td><td><span class="tag">[DEF-E5]</span></td></tr>
+<tr><td><code>opaque</code></td><td><code>verbatim</code></td><td><span class="tag">[DEF-E6]</span></td></tr>
+<tr><td><code>terminator</code></td><td><code>newline</code></td><td><span class="tag">[DEF-E7]</span></td></tr>
+<tr><td><code>duplicate_keys</code></td><td><code>refuse</code></td><td><span class="tag">[DEF-E8]</span></td></tr>
+<tr><td><code>depth_limit</code></td><td><code>64</code></td><td><span class="tag">[DEF-E9]</span></td></tr>
+</tbody></table></div>
+<h2 id="types">Types</h2>
+<div class="wrap"><table>
+<thead><tr><th>kind</th><th>types</th></tr></thead>
+<tbody>
+<tr><td>built in</td><td><code>Backing</code> <code>Delivery</code> <code>DeviceHandle</code> <code>LendOutcome</code> <code>LinkType</code> <code>LoansOutcome</code> <code>Residence</code> <code>ReturnOutcome</code> <code>bool</code> <code>i64</code> <code>string</code></td></tr>
+<tr><td>declared below</td><td><code>Loan</code> <code>rights.RefusalDetail</code></td></tr>
+<tr><td>repeated record <span class="tag">[DEF-A9]</span></td><td><code>list&lt;Loan&gt;</code> <code>list&lt;Part&gt;</code></td></tr>
+</tbody></table></div>
+<h3 id="named-types">Named types <span class="tag">[DEF-T2]</span></h3>
+<p class="meta">One spelling is written <span class="tag">[DEF-G2]</span> and a wider set is read <span class="tag">[DEF-G1]</span>; the width between them is the interoperability guarantee.</p>
+<div class="wrap"><table>
+<thead><tr><th>name</th><th>is</th><th>written</th><th>read</th><th>constraints</th></tr></thead>
+<tbody>
+<tr><td><code>Role</code></td><td><code>string</code></td><td>—</td><td>—</td><td><code>length 1..128 UTF-8 bytes; pattern ascii_lower_token</code></td></tr>
+<tr><td><code>Digest</code></td><td><code>string</code></td><td>—</td><td>—</td><td><code>length 71..71 UTF-8 bytes; pattern ascii_lower_token</code></td></tr>
+</tbody></table></div>
+<h2 id="structs">Structs <span class="tag">[DEF-T1]</span></h2>
+<p class="meta">A field is required, or says when it is omitted <span class="tag">[DEF-A4]</span>. Each struct says on its own what it does with a field name it has never heard of <span class="tag">[DEF-A7]</span>. A wire name never moves; where a language must spell it differently the field says so <span class="tag">[DEF-A2]</span>.</p>
+<h3 id="struct-Part"><code>Part</code></h3>
+<p class="meta">unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>role</code></td><td><code>Role</code></td><td>required; length 1..128 UTF-8 bytes; pattern ascii_lower_token; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>2</td><td><code>digest</code></td><td><code>Digest</code></td><td>required; length 71..71 UTF-8 bytes; pattern ascii_lower_token; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>3</td><td><code>length</code></td><td><code>i64</code></td><td>required; range 1..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>4</td><td><code>delivery</code></td><td><code>Delivery</code></td><td>required</td><td>—</td></tr>
+<tr><td>5</td><td><code>backing</code></td><td><code>Backing</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+<tr><td>6</td><td><code>device</code></td><td><code>DeviceHandle</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+<tr><td>7</td><td><code>handle</code></td><td><code>i64</code></td><td>required; range 0..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>8</td><td><code>offset</code></td><td><code>i64</code></td><td>required; range 0..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>9</td><td><code>writable</code></td><td><code>bool</code></td><td>required</td><td>—</td></tr>
+<tr><td>10</td><td><code>path</code></td><td><code>string</code></td><td>optional · omitted when absent; length 1..4096 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>11</td><td><code>link_type</code></td><td><code>LinkType</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+</tbody></table></div>
+<h3 id="struct-Loan"><code>Loan</code></h3>
+<p class="meta">the document <span class="tag">[DEF-A1]</span> · unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>id</code></td><td><code>string</code></td><td>required; length 1..64 UTF-8 bytes; pattern ascii_name; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>2</td><td><code>store</code></td><td><code>string</code></td><td>required; length ..128 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>3</td><td><code>object</code></td><td><code>string</code></td><td>required; length 1..256 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>4</td><td><code>program</code></td><td><code>string</code></td><td>required; length 1..128 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>5</td><td><code>parts</code></td><td><code>list&lt;Part&gt;</code></td><td>required; length 1..128 entries; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>6</td><td><code>lease</code></td><td><code>i64</code></td><td>required; range 0..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>7</td><td><code>residence</code></td><td><code>Residence</code></td><td>required</td><td>—</td></tr>
+<tr><td>8</td><td><code>proven</code></td><td><code>bool</code></td><td>required</td><td>—</td></tr>
+</tbody></table></div>
+<h3 id="struct-LendResult"><code>LendResult</code></h3>
+<p class="meta">unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>outcome</code></td><td><code>LendOutcome</code></td><td>required</td><td>—</td></tr>
+<tr><td>2</td><td><code>loan</code></td><td><code>Loan</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+<tr><td>3</td><td><code>detail</code></td><td><code>string</code></td><td>required; length ..512 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>4</td><td><code>refusal</code></td><td><code>rights.RefusalDetail</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+</tbody></table></div>
+<h3 id="struct-ReturnResult"><code>ReturnResult</code></h3>
+<p class="meta">unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>outcome</code></td><td><code>ReturnOutcome</code></td><td>required</td><td>—</td></tr>
+<tr><td>2</td><td><code>detail</code></td><td><code>string</code></td><td>required; length ..512 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
+</tbody></table></div>
+<h3 id="struct-LoanPage"><code>LoanPage</code></h3>
+<p class="meta">unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>outcome</code></td><td><code>LoansOutcome</code></td><td>required</td><td>—</td></tr>
+<tr><td>2</td><td><code>loans</code></td><td><code>list&lt;Loan&gt;</code></td><td>required; length ..64 entries; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>3</td><td><code>continuation</code></td><td><code>string</code></td><td>required; length ..256 UTF-8 bytes; pattern ascii_name; refusal <code>bad_value</code></td><td>—</td></tr>
+<tr><td>4</td><td><code>complete</code></td><td><code>bool</code></td><td>required</td><td>—</td></tr>
+</tbody></table></div>
+<h2 id="enums">Enumerations <span class="tag">[DEF-T5]</span></h2>
+<p>Enum fields carry JSON strings containing exact member wire spellings, never numeric IDs. Unknown names are preserved with grant and refused as bad_enum with refuse on read and write. Optional absent fields preserve presence separately from an empty string.</p>
+<p class="meta">An enumeration is a closed vocabulary of wire names, and each one says on its own what a reader does with a member it has never heard of <span class="tag">[DEF-A5]</span>.</p>
+<h3 id="enum-Delivery"><code>Delivery</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>stream</code></td><td><code>stream</code></td></tr>
+<tr><td>2</td><td><code>mapping</code></td><td><code>mapping</code></td></tr>
+<tr><td>3</td><td><code>device</code></td><td><code>device</code></td></tr>
+<tr><td>4</td><td><code>promise</code></td><td><code>promise</code></td></tr>
+<tr><td>5</td><td><code>link</code></td><td><code>link</code></td></tr>
+<tr><td>6</td><td><code>copy</code></td><td><code>copy</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-Backing"><code>Backing</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>section</code></td><td><code>section</code></td></tr>
+<tr><td>2</td><td><code>memfd</code></td><td><code>memfd</code></td></tr>
+<tr><td>3</td><td><code>file</code></td><td><code>file</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-DeviceHandle"><code>DeviceHandle</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>vk_nt</code></td><td><code>vk_nt</code></td></tr>
+<tr><td>2</td><td><code>vk_fd</code></td><td><code>vk_fd</code></td></tr>
+<tr><td>3</td><td><code>hip_ipc</code></td><td><code>hip_ipc</code></td></tr>
+<tr><td>4</td><td><code>cuda_vmm</code></td><td><code>cuda_vmm</code></td></tr>
+<tr><td>5</td><td><code>d3d12_heap</code></td><td><code>d3d12_heap</code></td></tr>
+<tr><td>6</td><td><code>dmabuf</code></td><td><code>dmabuf</code></td></tr>
+<tr><td>7</td><td><code>metal_shared</code></td><td><code>metal_shared</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-Residence"><code>Residence</code></h3>
+<p class="meta">a member this reader does not know is <code>grant</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>stored</code></td><td><code>stored</code></td></tr>
+<tr><td>2</td><td><code>memory</code></td><td><code>memory</code></td></tr>
+<tr><td>3</td><td><code>device</code></td><td><code>device</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-LinkType"><code>LinkType</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>symbolic</code></td><td><code>symbolic</code></td></tr>
+<tr><td>2</td><td><code>hard</code></td><td><code>hard</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-LendOutcome"><code>LendOutcome</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>lent</code></td><td><code>lent</code></td></tr>
+<tr><td>2</td><td><code>already_lent</code></td><td><code>already_lent</code></td></tr>
+<tr><td>3</td><td><code>unknown_object</code></td><td><code>unknown_object</code></td></tr>
+<tr><td>4</td><td><code>link_refused</code></td><td><code>link_refused</code></td></tr>
+<tr><td>5</td><td><code>no_acceptable_delivery</code></td><td><code>no_acceptable_delivery</code></td></tr>
+<tr><td>6</td><td><code>busy</code></td><td><code>busy</code></td></tr>
+<tr><td>7</td><td><code>not_permitted</code></td><td><code>not_permitted</code></td></tr>
+<tr><td>8</td><td><code>forbidden</code></td><td><code>forbidden</code></td></tr>
+<tr><td>9</td><td><code>invalid</code></td><td><code>invalid</code></td></tr>
+<tr><td>10</td><td><code>unavailable</code></td><td><code>unavailable</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-ReturnOutcome"><code>ReturnOutcome</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>returned</code></td><td><code>returned</code></td></tr>
+<tr><td>2</td><td><code>unknown</code></td><td><code>unknown</code></td></tr>
+<tr><td>3</td><td><code>not_permitted</code></td><td><code>not_permitted</code></td></tr>
+<tr><td>4</td><td><code>invalid</code></td><td><code>invalid</code></td></tr>
+<tr><td>5</td><td><code>unavailable</code></td><td><code>unavailable</code></td></tr>
+<tr><td>6</td><td><code>forbidden</code></td><td><code>forbidden</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-LoansOutcome"><code>LoansOutcome</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>page</code></td><td><code>page</code></td></tr>
+<tr><td>2</td><td><code>not_permitted</code></td><td><code>not_permitted</code></td></tr>
+<tr><td>3</td><td><code>invalid</code></td><td><code>invalid</code></td></tr>
+<tr><td>4</td><td><code>unavailable</code></td><td><code>unavailable</code></td></tr>
+<tr><td>5</td><td><code>forbidden</code></td><td><code>forbidden</code></td></tr>
+</tbody></table></div>
+<h2 id="constants">Constants <span class="tag">[DEF-A6]</span></h2>
+<div class="wrap"><table>
+<thead><tr><th>name</th><th>type</th><th>value</th></tr></thead>
+<tbody>
+<tr><td><code>lending_error_codes</code></td><td><code>list&lt;string&gt;</code></td><td><code>caller_unavailable, identity_required</code></td></tr>
+<tr><td><code>max_loan_bytes</code></td><td><code>i32</code></td><td><code>65536</code></td></tr>
+</tbody></table></div>
+<h2 id="refusals">Refusal words <span class="tag">[DEF-R1]</span></h2>
+<div class="wrap"><table>
+<thead><tr><th>order</th><th>word</th><th>stage</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>malformed</code></td><td><code>grammar</code></td></tr>
+<tr><td>2</td><td><code>bad_string</code></td><td><code>grammar</code></td></tr>
+<tr><td>3</td><td><code>number_spelling</code></td><td><code>grammar</code></td></tr>
+<tr><td>4</td><td><code>wrong_type</code></td><td><code>grammar</code></td></tr>
+<tr><td>5</td><td><code>depth_exceeded</code></td><td><code>grammar</code></td></tr>
+<tr><td>6</td><td><code>duplicate_key</code></td><td><code>grammar</code></td></tr>
+<tr><td>7</td><td><code>duplicate_field</code></td><td><code>structure</code></td></tr>
+<tr><td>8</td><td><code>unknown_field</code></td><td><code>structure</code></td></tr>
+<tr><td>9</td><td><code>missing_field</code></td><td><code>structure</code></td></tr>
+<tr><td>10</td><td><code>bad_enum</code></td><td><code>structure</code></td></tr>
+<tr><td>11</td><td><code>bad_value</code></td><td><code>structure</code></td></tr>
+<tr><td>12</td><td><code>trailing_bytes</code></td><td><code>document</code></td></tr>
+</tbody></table></div>
+
+<footer>
+<p><a href="index.html">Overview</a> · <a href="cases.html">Cases</a> · <a href="reference.html">Reference</a> · <a href="evidence.html">Evidence</a> · <a href="coverage.html">Coverage</a> · <a href="adopt.html">Adopt</a> ·
+<a href="https://github.com/openabstractions">github.com/openabstractions</a></p>
+<a href="threat-model.html">Security</a></footer>
+</main>
+</html>

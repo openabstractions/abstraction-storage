@@ -932,6 +932,9 @@ source, `held`, `released`, `store_changed`).
 
 ## Lending profile
 
+`lend@2` (0.9.1, decisions/RULING-2026-12-08-storage-lending-one-contract.md) lends
+stored content to a process and replaces this service.
+
 [`lend.thrift`](lend.thrift) owns `abstraction.storage/lend@1` and its generated
 types. A provider lends an inventory object to a registered model server and
 keeps a reversible placement ledger. Applications reach it through the runtime,
@@ -1417,6 +1420,9 @@ catalogue is opened with `KeepPlain`.
 
 ## Model loans
 
+`lend@2` (0.9.1, decisions/RULING-2026-12-08-storage-lending-one-contract.md) lends
+stored content to a process and replaces this service.
+
 [`loan.thrift`](loan.thrift) owns `abstraction.storage/loan@1` (architect
 rulings 2026-11-23, A1 to A7). A loan lends a model, named by its storage
 manifest id, to an engine an engine provider is about to launch. The lender
@@ -1476,6 +1482,38 @@ residency", KIT-MR1..KIT-MR8) is the lender OA ships.
   confirms from a `Table` read that the lease's holder is the borrowing
   program before it records the lease in a lease group (`AddBorrower`,
   RES-L11; architect ruling 2026-11-24, 4a).
+
+## Lending
+
+[`lend2.thrift`](lend2.thrift) owns `abstraction.storage/lend@2` (architect
+ruling 2026-12-08, storage lends stored content to a process). It is its own
+definition beside `lend.thrift`, because a definition holds one received
+document and `lend.thrift` keeps `lend@1` as written.
+
+- STO-L1. `Lend(store, object, program, accepts, devices, resource_lease)`
+  lends stored content to one process. `store` and `object` name it as
+  `lend@1` does: a manifest id, the store's name for a manifest, or an object
+  locator, and never a path. A manifest is lent as one part per entry, by
+  role; one object is lent as one part. `program` is the holding process's
+  program in the holder vocabulary.
+- STO-L2. Each part uses the first delivery in `accepts` the lender can make,
+  or the call answers `no_acceptable_delivery`. `stream` is a
+  `content-reader@1` stream; `mapping`, `device` and `promise` keep `loan@1`'s
+  meaning; `link` and `copy` place the file in the program's own folder and
+  carry `path`.
+- STO-L3. The process reads its `Loan` from an inherited handle named
+  `oa-loan:<N>`, at most `max_loan_bytes`, through OA's generated code. The
+  document keeps `loan@1`'s names except `object` for `model`, the new
+  `store` and `program`, and `stream` for `bytes`.
+- STO-L4. The loan is held by the process holding the lease handle; its exit
+  or `Return` ends it. `Return` removes any link or copy the loan placed and
+  leaves the source.
+- STO-L5. Model residency (`oa:residency`) serves `lend@2` on its endpoint
+  beside `loan@1`, from one ledger. In 0.9.1 it lends `mapping` and `device`
+  parts of a manifest named by its manifest id; `link` and `copy` read
+  `no_acceptable_delivery` until modelbridge's placement code moves under it.
+  Rights check it as `loan@1` until the security review folds
+  `abstraction.storage/borrow` into `abstraction.storage/lend`.
 
 ## Bounds
 

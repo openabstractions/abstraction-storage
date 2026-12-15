@@ -1,4 +1,5 @@
 namespace * abstraction.storage.lend
+// lend@1. lend@2 is in lend2.thrift.
 // Storage lending profile implemented by providers such as modelbridge.
 // The object uses the storage inventory's store and id; the engine is a
 // registered model server's name. The runtime mediates application calls.

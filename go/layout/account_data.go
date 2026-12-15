@@ -15,6 +15,16 @@ func SetupConfig() (string, error) {
 	return filepath.Join(config, "OpenAbstractions", "setup"), nil
 }
 
+// GatewayState returns the MCP gateway's account folder, where it keeps its
+// durable job handles.
+func GatewayState() (string, error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(config, "OpenAbstractions", "mcp-gateway"), nil
+}
+
 // AccountData is the base OA's durable per-account state is spelled under
 // (ST-2, architect ruling 2026-11-09). On Windows it is %LOCALAPPDATA% exactly
 // as os.UserCacheDir answers it, so every installed path stays byte for byte.
