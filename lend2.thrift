@@ -1,5 +1,8 @@
 namespace * abstraction.storage.lend2
 include "../abstraction-rights/rights.thrift"
+// The residency provider lends stored content, a model's parts, to an engine
+// process as handles; the process reads a part once it holds the loan, and a
+// promise part once that part's ready pipe gives its byte.
 // Storage lending, lend@2. Its own definition beside lend.thrift because a
 // definition holds one document struct and lend.thrift (frozen) already names
 // LendResult; the wire name continues lend.thrift's service.
@@ -32,7 +35,8 @@ typedef string Digest(length="71..71",pattern="ascii_lower_token")
 
 // Delivery is how a process receives one part: stream (a content-reader@1
 // stream), mapping (a read-only mapping of a sealed object), device (an
-// exportable device-memory handle), promise (bytes still arriving), link (a
+// exportable device-memory handle), promise (the part's memory is lent before
+// its bytes have arrived), link (a
 // link placed in the program's own folder) or copy (a copy placed there).
 enum Delivery { 1: stream 2: mapping 3: device 4: promise 5: link 6: copy }(unknown="refuse",reader="act")
 // Backing is the object a mapping part's handle names: a sealed
@@ -58,7 +62,8 @@ struct Part {
  9: required bool writable
  10: optional string path(omit="absent",local="path",length="1..4096",pattern="no_control")
  11: optional LinkType link_type(omit="absent")
-}(unknown_fields="refuse",map="handle offset length backing",map_when="delivery=mapping",map_readonly="writable",map_key="role",device_span="role",doc="One part of the lent content: one manifest entry, by its role, or the one object lent. digest is the part's sha256: digest; length is its size in bytes. handle is a per-process operating-system handle in the holding process: a HANDLE value on Windows, a file descriptor elsewhere, never meaningful in another process or on another machine. A link or copy part carries handle 0 and reads its bytes from path. A mapping part carries backing and no device; its bytes are offset..offset+length of the object handle names, and writable is false. A device part carries device and no backing. A link or copy part carries path, the file the loan placed in the program's own folder, and a link part carries link_type. The generated code checks every mapping part against its handle before the process reads a byte.")
+ 12: optional i64 ready(local="handle",omit="absent",range="0..9223372036854775807")
+}(unknown_fields="refuse",map="handle offset length backing",map_when="delivery=mapping",map_readonly="writable",map_key="role",device_span="role",map_ready="ready promise",doc="One part of the lent content: one manifest entry, by its role, or the one object lent. digest is the part's sha256: digest. A promise part's digest is its role's object's, the mapping part's value; its bytes are offset..offset+length of that object, and their own digest exists only after the fill. length is its size in bytes. handle is a per-process operating-system handle in the holding process: a HANDLE value on Windows, a file descriptor elsewhere, never meaningful in another process or on another machine. A link or copy part carries handle 0 and reads its bytes from path. A mapping part carries backing and no device; its bytes are offset..offset+length of the object handle names, and writable is false. A device part carries device and no backing. A promise part carries device, no backing, and ready. ready is the read end of a pipe, passed like handle; present on promise parts only. The lender writes one byte when all bytes of this part are in place. End of file without a byte means they will never come. Read nothing of the part before the byte. The byte says nothing about the digest check, which may still be running. The process needs no timeout: if the lender dies, the pipe ends. A link or copy part carries path, the file the loan placed in the program's own folder, and a link part carries link_type. The generated code checks every mapping part against its handle before the process reads a byte.")
 
 struct Loan {
  1: required string id(length="1..64",pattern="ascii_name")
@@ -77,7 +82,8 @@ struct LendResult {
  2: optional Loan loan(omit="absent")
  3: required string detail(length="..512",pattern="no_control")
  4: optional rights.RefusalDetail refusal(omit="absent")
-}(unknown_fields="refuse",doc="loan is present exactly for lent and already_lent. Its handles are values in the calling process, duplicated there by the lender; the caller passes them to the process it launches. detail is display-grade text naming the refused case, never a path; it is empty for lent. refusal carries the Rights decision for abstraction.storage/lend when one was refused.")
+ 5: optional i64 ended(local="handle",omit="absent",range="0..9223372036854775807")
+}(unknown_fields="refuse",doc="loan is present exactly for lent and already_lent. Its handles are values in the calling process, duplicated there by the lender; the caller passes them to the process it launches. detail is display-grade text naming the refused case, never a path; it is empty for lent. refusal carries the Rights decision for abstraction.storage/lend when one was refused. ended, present with loan, is the read end of a pipe whose only write end the lender holds (STO-L11): one cause byte, d for damaged bytes or r for a Return or a ledger end, then end of file means the lender ended the loan; end of file alone means the lender exited. The caller keeps ended and passes it to no other process.")
 
 enum ReturnOutcome { 1: returned 2: unknown 3: not_permitted 4: invalid 5: unavailable 6: forbidden }(unknown="refuse",reader="act")
 struct ReturnResult {

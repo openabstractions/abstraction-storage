@@ -25,6 +25,16 @@ func GatewayState() (string, error) {
 	return filepath.Join(config, "OpenAbstractions", "mcp-gateway"), nil
 }
 
+// RetiredServiceState returns the account folder a removed legacy service
+// kept its state in, so its leftovers can be deleted.
+func RetiredServiceState(service string) (string, error) {
+	config, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(config, "openabstractions", service), nil
+}
+
 // AccountData is the base OA's durable per-account state is spelled under
 // (ST-2, architect ruling 2026-11-09). On Windows it is %LOCALAPPDATA% exactly
 // as os.UserCacheDir answers it, so every installed path stays byte for byte.

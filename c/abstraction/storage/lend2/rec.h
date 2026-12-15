@@ -168,16 +168,25 @@ typedef struct abstraction_storage_lend2_return_result abstraction_storage_lend2
 typedef struct abstraction_storage_lend2_loan_page abstraction_storage_lend2_loan_page;
 
 // One part of the lent content: one manifest entry, by its role, or the one
-// object lent. digest is the part's sha256: digest; length is its size in
-// bytes. handle is a per-process operating-system handle in the holding
-// process: a HANDLE value on Windows, a file descriptor elsewhere, never
-// meaningful in another process or on another machine. A link or copy part
-// carries handle 0 and reads its bytes from path. A mapping part carries
-// backing and no device; its bytes are offset..offset+length of the object
-// handle names, and writable is false. A device part carries device and no
-// backing. A link or copy part carries path, the file the loan placed in the
-// program's own folder, and a link part carries link_type. The generated code
-// checks every mapping part against its handle before the process reads a byte.
+// object lent. digest is the part's sha256: digest. A promise part's digest is
+// its role's object's, the mapping part's value; its bytes are
+// offset..offset+length of that object, and their own digest exists only after
+// the fill. length is its size in bytes. handle is a per-process
+// operating-system handle in the holding process: a HANDLE value on Windows, a
+// file descriptor elsewhere, never meaningful in another process or on another
+// machine. A link or copy part carries handle 0 and reads its bytes from path.
+// A mapping part carries backing and no device; its bytes are
+// offset..offset+length of the object handle names, and writable is false. A
+// device part carries device and no backing. A promise part carries device, no
+// backing, and ready. ready is the read end of a pipe, passed like handle;
+// present on promise parts only. The lender writes one byte when all bytes of
+// this part are in place. End of file without a byte means they will never
+// come. Read nothing of the part before the byte. The byte says nothing about
+// the digest check, which may still be running. The process needs no timeout:
+// if the lender dies, the pipe ends. A link or copy part carries path, the file
+// the loan placed in the program's own folder, and a link part carries
+// link_type. The generated code checks every mapping part against its handle
+// before the process reads a byte.
 struct abstraction_storage_lend2_part {
     abstraction_storage_lend2_string role;
     abstraction_storage_lend2_string digest;
@@ -193,6 +202,8 @@ struct abstraction_storage_lend2_part {
     abstraction_storage_lend2_string path;
     int has_link_type;
     abstraction_storage_lend2_link_type link_type;
+    int has_ready;
+    int64_t ready;
 };
 
 // One loan of stored content to one process. id names the loan and is what
@@ -220,12 +231,18 @@ struct abstraction_storage_lend2_loan {
 // the calling process, duplicated there by the lender; the caller passes them
 // to the process it launches. detail is display-grade text naming the refused
 // case, never a path; it is empty for lent. refusal carries the Rights decision
-// for abstraction.storage/lend when one was refused.
+// for abstraction.storage/lend when one was refused. ended, present with loan,
+// is the read end of a pipe whose only write end the lender holds (STO-L11):
+// one cause byte, d for damaged bytes or r for a Return or a ledger end, then
+// end of file means the lender ended the loan; end of file alone means the
+// lender exited. The caller keeps ended and passes it to no other process.
 struct abstraction_storage_lend2_lend_result {
     abstraction_storage_lend2_lend_outcome outcome;
     abstraction_storage_lend2_loan *loan;
     abstraction_storage_lend2_string detail;
     abstraction_rights_api_refusal_detail *refusal;
+    int has_ended;
+    int64_t ended;
 };
 
 // returned means the loan has left the ledger, its lease is closed on the
@@ -315,6 +332,14 @@ typedef struct abstraction_storage_lend2_received_loan {
 int abstraction_storage_lend2_receive_loan(int64_t handle, const oa_handle_ops *ops, abstraction_storage_lend2_received_loan *out);
 // abstraction_storage_lend2_received_loan_mapped answers 1 and the region whose role is key, or 0.
 int abstraction_storage_lend2_received_loan_mapped(const abstraction_storage_lend2_received_loan *received, const char *key, const void **data, uint64_t *length);
+// abstraction_storage_lend2_received_loan_wait_part waits until the bytes of every entry whose role is key are
+// in place: it reads each ready pipe's one byte and closes the pipe. It
+// answers 1 at once when none of them has a ready pipe or each was already
+// waited on and filled, 0 at the first pipe that ended without its byte (those
+// bytes will never come and the loan has ended), and -1 for a key no entry
+// names or a pipe it could not read. It sets no timer; the lender's exit ends
+// the pipes. Call it from one thread.
+int abstraction_storage_lend2_received_loan_wait_part(abstraction_storage_lend2_received_loan *received, const char *key);
 // abstraction_storage_lend2_received_loan_release unmaps every region and closes every handle the document names.
 void abstraction_storage_lend2_received_loan_release(abstraction_storage_lend2_received_loan *received);
 
@@ -1163,6 +1188,11 @@ static inline int abstraction_storage_lend2_read_part_(abstraction_storage_lend2
                 if ((e = abstraction_storage_lend2_str_(r, &key)) != 0) return e;
                 if (!abstraction_storage_lend2_link_type_parse(key.data, key.length, &v->link_type)) return abstraction_storage_lend2_refuse("bad_enum");
                 v->has_link_type = 1;
+            } else if (abstraction_storage_lend2_key_(&key, "ready", 5)) {
+                if (seen & UINT64_C(2048)) return abstraction_storage_lend2_refuse("duplicate_field");
+                seen |= UINT64_C(2048);
+                if ((e = abstraction_storage_lend2_int_(r, INT64_MIN, INT64_MAX, &v->ready)) != 0) return e;
+                v->has_ready = 1;
             } else {
                 return abstraction_storage_lend2_refuse("unknown_field");
             }
@@ -1201,6 +1231,9 @@ static inline int abstraction_storage_lend2_read_part_(abstraction_storage_lend2
             const unsigned char c_ = (unsigned char)v->path.data[i_];
             if (c_ < 0x20 || c_ == 0x7f || (c_ == 0xc2 && i_ + 1 < v->path.length && (unsigned char)v->path.data[i_ + 1] >= 0x80 && (unsigned char)v->path.data[i_ + 1] <= 0x9f)) return abstraction_storage_lend2_refuse("bad_value");
         }
+    }
+    if (v->has_ready) {
+        if ((int64_t)v->ready < INT64_C(0) || (int64_t)v->ready > INT64_C(9223372036854775807)) return abstraction_storage_lend2_refuse("bad_value");
     }
     return 0;
 }
@@ -1363,6 +1396,11 @@ static inline int abstraction_storage_lend2_read_lend_result_(abstraction_storag
                 seen |= UINT64_C(8);
                 if ((v->refusal = (abstraction_rights_api_refusal_detail *)abstraction_storage_lend2_alloc_(r, sizeof *v->refusal)) == NULL) return ABSTRACTION_STORAGE_LEND2_ENOMEM;
                 if ((e = abstraction_storage_lend2_read_oa_imported0_(r, v->refusal)) != 0) return e;
+            } else if (abstraction_storage_lend2_key_(&key, "ended", 5)) {
+                if (seen & UINT64_C(16)) return abstraction_storage_lend2_refuse("duplicate_field");
+                seen |= UINT64_C(16);
+                if ((e = abstraction_storage_lend2_int_(r, INT64_MIN, INT64_MAX, &v->ended)) != 0) return e;
+                v->has_ended = 1;
             } else {
                 return abstraction_storage_lend2_refuse("unknown_field");
             }
@@ -1382,6 +1420,9 @@ static inline int abstraction_storage_lend2_read_lend_result_(abstraction_storag
             const unsigned char c_ = (unsigned char)v->detail.data[i_];
             if (c_ < 0x20 || c_ == 0x7f || (c_ == 0xc2 && i_ + 1 < v->detail.length && (unsigned char)v->detail.data[i_ + 1] >= 0x80 && (unsigned char)v->detail.data[i_ + 1] <= 0x9f)) return abstraction_storage_lend2_refuse("bad_value");
         }
+    }
+    if (v->has_ended) {
+        if ((int64_t)v->ended < INT64_C(0) || (int64_t)v->ended > INT64_C(9223372036854775807)) return abstraction_storage_lend2_refuse("bad_value");
     }
     return 0;
 }
@@ -1548,6 +1589,9 @@ static inline int abstraction_storage_lend2_write_part_(abstraction_storage_lend
             if (c_ < 0x20 || c_ == 0x7f || (c_ == 0xc2 && i_ + 1 < v->path.length && (unsigned char)v->path.data[i_ + 1] >= 0x80 && (unsigned char)v->path.data[i_ + 1] <= 0x9f)) return abstraction_storage_lend2_code_("bad_value");
         }
     }
+    if (v->has_ready) {
+        if ((int64_t)v->ready < INT64_C(0) || (int64_t)v->ready > INT64_C(9223372036854775807)) return abstraction_storage_lend2_code_("bad_value");
+    }
     if (!abstraction_storage_lend2_delivery_known_(v->delivery)) return abstraction_storage_lend2_code_("bad_enum");
     if (v->has_backing && !abstraction_storage_lend2_backing_known_(v->backing)) return abstraction_storage_lend2_code_("bad_enum");
     if (v->has_device && !abstraction_storage_lend2_device_handle_known_(v->device)) return abstraction_storage_lend2_code_("bad_enum");
@@ -1639,6 +1683,14 @@ static inline int abstraction_storage_lend2_write_part_(abstraction_storage_lend
             const char *w_ = abstraction_storage_lend2_link_type_word(v->link_type);
             abstraction_storage_lend2_esc_(o, w_, strlen(w_));
         }
+    }
+    if (v->has_ready) {
+        if (!first) abstraction_storage_lend2_putc_(o, ',');
+        first = 0;
+        abstraction_storage_lend2_putc_(o, '\n');
+        abstraction_storage_lend2_pad_(o, depth + 1);
+        abstraction_storage_lend2_putn_(o, "\"ready\": ", 9);
+        abstraction_storage_lend2_num_(o, (int64_t)v->ready);
     }
     if (!first) {
         abstraction_storage_lend2_putc_(o, '\n');
@@ -1769,6 +1821,9 @@ static inline int abstraction_storage_lend2_write_lend_result_(abstraction_stora
             if (c_ < 0x20 || c_ == 0x7f || (c_ == 0xc2 && i_ + 1 < v->detail.length && (unsigned char)v->detail.data[i_ + 1] >= 0x80 && (unsigned char)v->detail.data[i_ + 1] <= 0x9f)) return abstraction_storage_lend2_code_("bad_value");
         }
     }
+    if (v->has_ended) {
+        if ((int64_t)v->ended < INT64_C(0) || (int64_t)v->ended > INT64_C(9223372036854775807)) return abstraction_storage_lend2_code_("bad_value");
+    }
     if (!abstraction_storage_lend2_lend_outcome_known_(v->outcome)) return abstraction_storage_lend2_code_("bad_enum");
     abstraction_storage_lend2_putc_(o, '{');
     if (!first) abstraction_storage_lend2_putc_(o, ',');
@@ -1801,6 +1856,14 @@ static inline int abstraction_storage_lend2_write_lend_result_(abstraction_stora
         abstraction_storage_lend2_pad_(o, depth + 1);
         abstraction_storage_lend2_putn_(o, "\"refusal\": ", 11);
         if ((e = abstraction_storage_lend2_write_oa_imported0_(o, v->refusal, depth + 1)) != 0) return e;
+    }
+    if (v->has_ended) {
+        if (!first) abstraction_storage_lend2_putc_(o, ',');
+        first = 0;
+        abstraction_storage_lend2_putc_(o, '\n');
+        abstraction_storage_lend2_pad_(o, depth + 1);
+        abstraction_storage_lend2_putn_(o, "\"ended\": ", 9);
+        abstraction_storage_lend2_num_(o, (int64_t)v->ended);
     }
     if (!first) {
         abstraction_storage_lend2_putc_(o, '\n');
@@ -2257,6 +2320,7 @@ int abstraction_storage_lend2_encode_loan(const abstraction_storage_lend2_loan *
 struct abstraction_storage_lend2_region_loan_ {
     oa_handle_view view;
     int mapped;
+    int waited;  // 1 filled or 2 ended, once wait_part read the ready pipe
 };
 
 static inline int abstraction_storage_lend2_handle_word_loan_(int code, int otherwise) {
@@ -2281,7 +2345,7 @@ static inline int abstraction_storage_lend2_device_spans_loan_(const abstraction
     for (i = 0; i < d->parts_count; i++) {
         const abstraction_storage_lend2_part *e_ = &d->parts[i];
         const abstraction_storage_lend2_part *m_ = NULL;
-        if (!((*e_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_DEVICE)) continue;
+        if (!((*e_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_DEVICE || (*e_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_PROMISE)) continue;
         for (k = 0; k < d->parts_count; k++) {
             const abstraction_storage_lend2_part *x_ = &d->parts[k];
             if (((*x_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_MAPPING) && x_->role.length == e_->role.length && memcmp(x_->role.data, e_->role.data, e_->role.length) == 0) {
@@ -2292,7 +2356,7 @@ static inline int abstraction_storage_lend2_device_spans_loan_(const abstraction
         if (m_ == NULL || e_->length > m_->length || e_->offset > m_->length - e_->length) return 0;
         for (k = 0; k < i; k++) {
             const abstraction_storage_lend2_part *x_ = &d->parts[k];
-            if (((*x_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_DEVICE) && x_->role.length == e_->role.length && memcmp(x_->role.data, e_->role.data, e_->role.length) == 0 && e_->offset < x_->offset + x_->length) return 0;
+            if (((*x_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_DEVICE || (*x_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_PROMISE) && x_->role.length == e_->role.length && memcmp(x_->role.data, e_->role.data, e_->role.length) == 0 && e_->offset < x_->offset + x_->length) return 0;
         }
     }
     return 1;
@@ -2319,10 +2383,24 @@ static inline void abstraction_storage_lend2_drop_loan_(const oa_handle_ops *ops
                 if (read == NULL || h_ != *read) ops->close(h_);
             }
         }
+        for (i_ = 0; i_ < d->parts_count; i_++) {
+            if (!d->parts[i_].has_ready || (regions != NULL && regions[i_].waited)) continue;
+            h_ = d->parts[i_].ready;
+            named_ = 0;
+            for (k_ = 0; k_ < d->parts_count; k_++) {
+                if (d->parts[k_].handle == h_ || (k_ < i_ && d->parts[k_].has_ready && d->parts[k_].ready == h_)) named_ = 1;
+            }
+            if (!named_) {
+                if (read == NULL || h_ != *read) ops->close(h_);
+            }
+        }
         h_ = d->lease;
         named_ = 0;
         for (k_ = 0; k_ < d->parts_count; k_++) {
             if (d->parts[k_].handle == h_) named_ = 1;
+        }
+        for (k_ = 0; k_ < d->parts_count; k_++) {
+            if (d->parts[k_].has_ready && d->parts[k_].ready == h_) named_ = 1;
         }
         if (!named_) {
             if (read == NULL || h_ != *read) ops->close(h_);
@@ -2371,10 +2449,27 @@ int abstraction_storage_lend2_receive_loan(int64_t handle, const oa_handle_ops *
                 }
             }
         }
+        for (i_ = 0; i_ < d->parts_count; i_++) {
+            if (!d->parts[i_].has_ready) continue;
+            h_ = d->parts[i_].ready;
+            named_ = 0;
+            for (k_ = 0; k_ < d->parts_count; k_++) {
+                if (d->parts[k_].handle == h_ || (k_ < i_ && d->parts[k_].has_ready && d->parts[k_].ready == h_)) named_ = 1;
+            }
+            if (!named_) {
+                if (h_ == handle) {
+                    word = ABSTRACTION_STORAGE_LEND2_WORD_HANDLE;
+                    goto refused;
+                }
+            }
+        }
         h_ = d->lease;
         named_ = 0;
         for (k_ = 0; k_ < d->parts_count; k_++) {
             if (d->parts[k_].handle == h_) named_ = 1;
+        }
+        for (k_ = 0; k_ < d->parts_count; k_++) {
+            if (d->parts[k_].has_ready && d->parts[k_].ready == h_) named_ = 1;
         }
         if (!named_) {
             if (h_ == handle) {
@@ -2383,6 +2478,23 @@ int abstraction_storage_lend2_receive_loan(int64_t handle, const oa_handle_ops *
             }
         }
         (void)named_;
+    }
+    // No ready pipe's value is named twice, so wait_part closes a value
+    // nothing else names.
+    for (i = 0; i < d->parts_count; i++) {
+        int64_t h_;
+        int count_ = 0;
+        if (!d->parts[i].has_ready) continue;
+        h_ = d->parts[i].ready;
+        for (k = 0; k < d->parts_count; k++) {
+            count_ += d->parts[k].handle == h_;
+            count_ += d->parts[k].has_ready && d->parts[k].ready == h_;
+        }
+        count_ += d->lease == h_;
+        if (count_ > 1) {
+            word = ABSTRACTION_STORAGE_LEND2_WORD_HANDLE;
+            goto refused;
+        }
     }
     {
         size_t i_, k_;
@@ -2399,10 +2511,27 @@ int abstraction_storage_lend2_receive_loan(int64_t handle, const oa_handle_ops *
                 }
             }
         }
+        for (i_ = 0; i_ < d->parts_count; i_++) {
+            if (!d->parts[i_].has_ready) continue;
+            h_ = d->parts[i_].ready;
+            named_ = 0;
+            for (k_ = 0; k_ < d->parts_count; k_++) {
+                if (d->parts[k_].handle == h_ || (k_ < i_ && d->parts[k_].has_ready && d->parts[k_].ready == h_)) named_ = 1;
+            }
+            if (!named_) {
+                if ((rc = ops->no_inherit(h_)) != 0) {
+                    word = abstraction_storage_lend2_handle_word_loan_(rc, ABSTRACTION_STORAGE_LEND2_WORD_HANDLE);
+                    goto refused;
+                }
+            }
+        }
         h_ = d->lease;
         named_ = 0;
         for (k_ = 0; k_ < d->parts_count; k_++) {
             if (d->parts[k_].handle == h_) named_ = 1;
+        }
+        for (k_ = 0; k_ < d->parts_count; k_++) {
+            if (d->parts[k_].has_ready && d->parts[k_].ready == h_) named_ = 1;
         }
         if (!named_) {
             if ((rc = ops->no_inherit(h_)) != 0) {
@@ -2416,6 +2545,14 @@ int abstraction_storage_lend2_receive_loan(int64_t handle, const oa_handle_ops *
     if (!abstraction_storage_lend2_device_spans_loan_(d)) {
         word = ABSTRACTION_STORAGE_LEND2_WORD_BAD_VALUE;
         goto refused;
+    }
+    // map_ready: a ready pipe exactly on the entries it marks.
+    for (i = 0; i < d->parts_count; i++) {
+        const abstraction_storage_lend2_part *e_ = &d->parts[i];
+        if (!((*e_).delivery == ABSTRACTION_STORAGE_LEND2_DELIVERY_PROMISE) != !e_->has_ready) {
+            word = ABSTRACTION_STORAGE_LEND2_WORD_BAD_VALUE;
+            goto refused;
+        }
     }
     if (d->parts_count != 0 && (regions = (struct abstraction_storage_lend2_region_loan_ *)calloc(d->parts_count, sizeof *regions)) == NULL) {
         word = ABSTRACTION_STORAGE_LEND2_ENOMEM;
@@ -2474,6 +2611,29 @@ int abstraction_storage_lend2_received_loan_mapped(const abstraction_storage_len
         }
     }
     return 0;
+}
+
+int abstraction_storage_lend2_received_loan_wait_part(abstraction_storage_lend2_received_loan *received, const char *key) {
+    size_t i, n;
+    int named = 0;
+    if (received == NULL || received->document == NULL || key == NULL) return -1;
+    n = strlen(key);
+    for (i = 0; i < received->document->parts_count; i++) {
+        const abstraction_storage_lend2_part *e_ = &received->document->parts[i];
+        if (e_->role.length != n || memcmp(e_->role.data, key, n) != 0) continue;
+        named = 1;
+        if (!e_->has_ready) continue;
+        if (received->regions_ == NULL) return -1;
+        if (!received->regions_[i].waited) {
+            unsigned char byte_ = 0;
+            size_t got_ = 0;
+            int rc = received->ops_->read_document(e_->ready, 1, &byte_, &got_);
+            received->regions_[i].waited = rc == 0 && got_ == 1 ? 1 : 2;
+            if (rc != 0) return -1;
+        }
+        if (received->regions_[i].waited != 1) return 0;
+    }
+    return named ? 1 : -1;
 }
 
 void abstraction_storage_lend2_received_loan_release(abstraction_storage_lend2_received_loan *received) {

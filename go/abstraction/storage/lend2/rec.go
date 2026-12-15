@@ -11,6 +11,8 @@ import "log/slog"
 
 import "context"
 
+import "sync"
+
 type Raw = string
 
 func escByte(out []byte, c byte) []byte {
@@ -1693,16 +1695,25 @@ var LendingErrorCodes = []string{"caller_unavailable", "identity_required"}
 const MaxLoanBytes int32 = 65536
 
 // One part of the lent content: one manifest entry, by its role, or the one
-// object lent. digest is the part's sha256: digest; length is its size in
-// bytes. handle is a per-process operating-system handle in the holding
-// process: a HANDLE value on Windows, a file descriptor elsewhere, never
-// meaningful in another process or on another machine. A link or copy part
-// carries handle 0 and reads its bytes from path. A mapping part carries
-// backing and no device; its bytes are offset..offset+length of the object
-// handle names, and writable is false. A device part carries device and no
-// backing. A link or copy part carries path, the file the loan placed in the
-// program's own folder, and a link part carries link_type. The generated code
-// checks every mapping part against its handle before the process reads a byte.
+// object lent. digest is the part's sha256: digest. A promise part's digest is
+// its role's object's, the mapping part's value; its bytes are
+// offset..offset+length of that object, and their own digest exists only after
+// the fill. length is its size in bytes. handle is a per-process
+// operating-system handle in the holding process: a HANDLE value on Windows, a
+// file descriptor elsewhere, never meaningful in another process or on another
+// machine. A link or copy part carries handle 0 and reads its bytes from path.
+// A mapping part carries backing and no device; its bytes are
+// offset..offset+length of the object handle names, and writable is false. A
+// device part carries device and no backing. A promise part carries device, no
+// backing, and ready. ready is the read end of a pipe, passed like handle;
+// present on promise parts only. The lender writes one byte when all bytes of
+// this part are in place. End of file without a byte means they will never
+// come. Read nothing of the part before the byte. The byte says nothing about
+// the digest check, which may still be running. The process needs no timeout:
+// if the lender dies, the pipe ends. A link or copy part carries path, the file
+// the loan placed in the program's own folder, and a link part carries
+// link_type. The generated code checks every mapping part against its handle
+// before the process reads a byte.
 type Part struct {
 	Role     string
 	Digest   string
@@ -1715,6 +1726,7 @@ type Part struct {
 	Writable bool
 	Path     string
 	LinkType *LinkType
+	Ready    *int64
 }
 
 // One loan of stored content to one process. id names the loan and is what
@@ -1741,12 +1753,17 @@ type Loan struct {
 // the calling process, duplicated there by the lender; the caller passes them
 // to the process it launches. detail is display-grade text naming the refused
 // case, never a path; it is empty for lent. refusal carries the Rights decision
-// for abstraction.storage/lend when one was refused.
+// for abstraction.storage/lend when one was refused. ended, present with loan,
+// is the read end of a pipe whose only write end the lender holds (STO-L11):
+// one cause byte, d for damaged bytes or r for a Return or a ledger end, then
+// end of file means the lender ended the loan; end of file alone means the
+// lender exited. The caller keeps ended and passes it to no other process.
 type LendResult struct {
 	Outcome LendOutcome
 	Loan    *Loan
 	Detail  string
 	Refusal *oaImported0
+	Ended   *int64
 }
 
 // returned means the loan has left the ledger, its lease is closed on the
@@ -1931,6 +1948,11 @@ func encPart(out []byte, v *Part, depth int) []byte {
 			panic(&Refusal{Word: "bad_value", Offset: 0})
 		}
 	}
+	if v.Ready != nil {
+		if *v.Ready < 0 || *v.Ready > 9223372036854775807 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
 	if !(v.Delivery).Known() {
 		panic(&Refusal{Word: "bad_enum", Offset: 0})
 	}
@@ -2026,6 +2048,14 @@ func encPart(out []byte, v *Part, depth int) []byte {
 		out = esc(out, "link_type")
 		out = append(out, ':', ' ')
 		out = esc(out, v.LinkType.String())
+	}
+	if v.Ready != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "ready")
+		out = append(out, ':', ' ')
+		out = num(out, *v.Ready)
 	}
 	out = append(out, '\n')
 	out = pad(out, depth)
@@ -2137,6 +2167,11 @@ func encLendResult(out []byte, v *LendResult, depth int) []byte {
 			panic(&Refusal{Word: "bad_value", Offset: 0})
 		}
 	}
+	if v.Ended != nil {
+		if *v.Ended < 0 || *v.Ended > 9223372036854775807 {
+			panic(&Refusal{Word: "bad_value", Offset: 0})
+		}
+	}
 	if !(v.Outcome).Known() {
 		panic(&Refusal{Word: "bad_enum", Offset: 0})
 	}
@@ -2167,6 +2202,14 @@ func encLendResult(out []byte, v *LendResult, depth int) []byte {
 		out = esc(out, "refusal")
 		out = append(out, ':', ' ')
 		out = encOAImported0(out, v.Refusal, depth+1)
+	}
+	if v.Ended != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "ended")
+		out = append(out, ':', ' ')
+		out = num(out, *v.Ended)
 	}
 	out = append(out, '\n')
 	out = pad(out, depth)
@@ -3850,6 +3893,16 @@ func (r *reader) decodePart() (*Part, error) {
 					return nil, r.refuse("bad_enum")
 				}
 				v.LinkType = &word
+			case "ready":
+				if seen&2048 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2048
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Ready = &x
 			default:
 				return nil, r.refuse("unknown_field")
 			}
@@ -3898,6 +3951,11 @@ func (r *reader) decodePart() (*Part, error) {
 	}
 	for _, c := range v.Path {
 		if c < 0x20 || c >= 0x7f && c <= 0x9f {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if v.Ready != nil {
+		if *v.Ready < 0 || *v.Ready > 9223372036854775807 {
 			return nil, r.refuse("bad_value")
 		}
 	}
@@ -4161,6 +4219,16 @@ func (r *reader) decodeLendResult() (*LendResult, error) {
 					return nil, err
 				}
 				v.Refusal = x
+			case "ended":
+				if seen&16 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 16
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Ended = &x
 			default:
 				return nil, r.refuse("unknown_field")
 			}
@@ -4184,6 +4252,11 @@ func (r *reader) decodeLendResult() (*LendResult, error) {
 	}
 	for _, c := range v.Detail {
 		if c < 0x20 || c >= 0x7f && c <= 0x9f {
+			return nil, r.refuse("bad_value")
+		}
+	}
+	if v.Ended != nil {
+		if *v.Ended < 0 || *v.Ended > 9223372036854775807 {
 			return nil, r.refuse("bad_value")
 		}
 	}
@@ -6886,7 +6959,7 @@ func (d *LendingDispatcher) ServiceContract() string { return "abstraction.stora
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *LendingDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:ddbe5e618553b6ee916e46e7e7650e3cacf8bbe61270f2ba54a278721965ea91"
+	return "sha256:be84c1b8ffa148dbb8a34dd0454d18f8cccac700fb4ff1399aa61d18b31c72a2"
 }
 func (d *LendingDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -7137,6 +7210,10 @@ type ReceivedLoan struct {
 	ops   HandleOps
 	views []HandleView
 	read  int64 // the document handle's value, which ReadDocument closed
+	// waited holds each entry's WaitPart answer once its ready pipe is read
+	// and closed.
+	mu     sync.Mutex
+	waited map[int]bool
 }
 
 // ReceiveLoan reads one Loan of at most 65536 bytes from handle, which it
@@ -7153,7 +7230,7 @@ func ReceiveLoan(handle int64, ops HandleOps) (*ReceivedLoan, error) {
 	}
 	r := &ReceivedLoan{Loan: d, ops: ops, views: make([]HandleView, len(d.Parts)), read: handle}
 	hs, read := r.handles()
-	if read {
+	if read || !r.readyApart() {
 		r.Release()
 		return nil, &ReceiveError{Word: "handle"}
 	}
@@ -7166,6 +7243,12 @@ func ReceiveLoan(handle int64, ops HandleOps) (*ReceivedLoan, error) {
 	if !deviceSpansLoan(d) {
 		r.Release()
 		return nil, &Refusal{Word: "bad_value"}
+	}
+	for i := range d.Parts {
+		if e := &d.Parts[i]; (e.Delivery == DeliveryPromise) != (e.Ready != nil) {
+			r.Release()
+			return nil, &Refusal{Word: "bad_value"}
+		}
 	}
 	for i := range d.Parts {
 		e := &d.Parts[i]
@@ -7216,6 +7299,9 @@ func (r *ReceivedLoan) handles() (out []int64, read bool) {
 	}
 	for i := range r.Loan.Parts {
 		add(r.Loan.Parts[i].Handle)
+		if h := r.Loan.Parts[i].Ready; h != nil && !r.waitedOn(i) {
+			add(*h)
+		}
 	}
 	add(r.Loan.Lease)
 	return out, read
@@ -7227,7 +7313,7 @@ func (r *ReceivedLoan) handles() (out []int64, read bool) {
 func deviceSpansLoan(d *Loan) bool {
 	for i := range d.Parts {
 		e := &d.Parts[i]
-		if !(e.Delivery == DeliveryDevice) {
+		if !(e.Delivery == DeliveryDevice || e.Delivery == DeliveryPromise) {
 			continue
 		}
 		var m *Part
@@ -7241,12 +7327,82 @@ func deviceSpansLoan(d *Loan) bool {
 			return false
 		}
 		for k := 0; k < i; k++ {
-			if x := &d.Parts[k]; (x.Delivery == DeliveryDevice) && x.Role == e.Role && e.Offset < x.Offset+x.Length {
+			if x := &d.Parts[k]; (x.Delivery == DeliveryDevice || x.Delivery == DeliveryPromise) && x.Role == e.Role && e.Offset < x.Offset+x.Length {
 				return false
 			}
 		}
 	}
 	return true
+}
+
+// readyApart answers whether no ready pipe's value is named twice in the
+// document, so WaitPart closes a value nothing else names.
+func (r *ReceivedLoan) readyApart() bool {
+	count := map[int64]int{}
+	for i := range r.Loan.Parts {
+		count[r.Loan.Parts[i].Handle]++
+		if h := r.Loan.Parts[i].Ready; h != nil {
+			count[*h]++
+		}
+	}
+	count[r.Loan.Lease]++
+	for i := range r.Loan.Parts {
+		if h := r.Loan.Parts[i].Ready; h != nil && count[*h] > 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *ReceivedLoan) waitedOn(i int) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.waited[i]
+	return ok
+}
+
+// WaitPart waits until the bytes of every entry whose role is key are in
+// place: it reads each ready pipe's one byte and closes the pipe. It answers
+// true at once when none of them has a ready pipe or each was already waited
+// on and filled, and false at the first pipe that ended without its byte:
+// those bytes will never come and the loan has ended. It sets no timer; the
+// lender's exit ends the pipes. A key no entry names is an error.
+func (r *ReceivedLoan) WaitPart(key string) (bool, error) {
+	if r == nil || r.Loan == nil {
+		return false, &ReceiveError{Word: "handle"}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	named := false
+	for i := range r.Loan.Parts {
+		e := &r.Loan.Parts[i]
+		if e.Role != key {
+			continue
+		}
+		named = true
+		if e.Ready == nil {
+			continue
+		}
+		filled, ok := r.waited[i]
+		if !ok {
+			data, err := r.ops.ReadDocument(*e.Ready, 1)
+			if r.waited == nil {
+				r.waited = map[int]bool{}
+			}
+			filled = err == nil && len(data) == 1
+			r.waited[i] = filled
+			if err != nil {
+				return false, receiveWord(err, "handle")
+			}
+		}
+		if !filled {
+			return false, nil
+		}
+	}
+	if !named {
+		return false, &ReceiveError{Word: "handle"}
+	}
+	return true, nil
 }
 
 // Mapped answers the bytes of the region whose role is key.

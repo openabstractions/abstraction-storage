@@ -39,7 +39,7 @@ func stateRootJoin(base, name string) string {
 // Missing targets still require a safe nearest existing parent. No store is
 // opened and no directory or lock is created.
 func CheckLocalStatePath(ctx context.Context, path string) error {
-	if err := fileid.LocalPath(path); err != nil {
+	if err := fileid.LocalPathContext(ctx, path); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(path) || filepath.Dir(path) == path {

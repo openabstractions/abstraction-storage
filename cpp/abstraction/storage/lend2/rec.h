@@ -525,16 +525,25 @@ inline const std::vector<std::string> kLendingErrorCodes = {"caller_unavailable"
 inline constexpr std::int32_t kMaxLoanBytes = 65536;
 
 // One part of the lent content: one manifest entry, by its role, or the one
-// object lent. digest is the part's sha256: digest; length is its size in
-// bytes. handle is a per-process operating-system handle in the holding
-// process: a HANDLE value on Windows, a file descriptor elsewhere, never
-// meaningful in another process or on another machine. A link or copy part
-// carries handle 0 and reads its bytes from path. A mapping part carries
-// backing and no device; its bytes are offset..offset+length of the object
-// handle names, and writable is false. A device part carries device and no
-// backing. A link or copy part carries path, the file the loan placed in the
-// program's own folder, and a link part carries link_type. The generated code
-// checks every mapping part against its handle before the process reads a byte.
+// object lent. digest is the part's sha256: digest. A promise part's digest is
+// its role's object's, the mapping part's value; its bytes are
+// offset..offset+length of that object, and their own digest exists only after
+// the fill. length is its size in bytes. handle is a per-process
+// operating-system handle in the holding process: a HANDLE value on Windows, a
+// file descriptor elsewhere, never meaningful in another process or on another
+// machine. A link or copy part carries handle 0 and reads its bytes from path.
+// A mapping part carries backing and no device; its bytes are
+// offset..offset+length of the object handle names, and writable is false. A
+// device part carries device and no backing. A promise part carries device, no
+// backing, and ready. ready is the read end of a pipe, passed like handle;
+// present on promise parts only. The lender writes one byte when all bytes of
+// this part are in place. End of file without a byte means they will never
+// come. Read nothing of the part before the byte. The byte says nothing about
+// the digest check, which may still be running. The process needs no timeout:
+// if the lender dies, the pipe ends. A link or copy part carries path, the file
+// the loan placed in the program's own folder, and a link part carries
+// link_type. The generated code checks every mapping part against its handle
+// before the process reads a byte.
 struct Part {
     std::string role;
     std::string digest;
@@ -547,6 +556,7 @@ struct Part {
     bool writable = false;
     std::string path;
     std::optional<LinkType> link_type;
+    std::optional<std::int64_t> ready;
 };
 
 // One loan of stored content to one process. id names the loan and is what
@@ -573,12 +583,17 @@ struct Loan {
 // the calling process, duplicated there by the lender; the caller passes them
 // to the process it launches. detail is display-grade text naming the refused
 // case, never a path; it is empty for lent. refusal carries the Rights decision
-// for abstraction.storage/lend when one was refused.
+// for abstraction.storage/lend when one was refused. ended, present with loan,
+// is the read end of a pipe whose only write end the lender holds (STO-L11):
+// one cause byte, d for damaged bytes or r for a Return or a ledger end, then
+// end of file means the lender ended the loan; end of file alone means the
+// lender exited. The caller keeps ended and passes it to no other process.
 struct LendResult {
     LendOutcome outcome{};
     std::optional<Loan> loan;
     std::string detail;
     std::optional<::abstraction::rights::api::RefusalDetail> refusal;
+    std::optional<std::int64_t> ended;
 };
 
 // returned means the loan has left the ledger, its lease is closed on the
@@ -912,6 +927,9 @@ inline void enc_part(std::string& out, const Part& v, int depth) {
     if (v.offset < 0LL || v.offset > 9223372036854775807LL) throw Refusal("bad_value",0);
     if (const auto n = static_cast<std::uint64_t>(v.path.size()); n != 0 && (n < 1ULL || n > 4096ULL)) throw Refusal("bad_value",0);
     for (std::size_t i = 0; i < v.path.size(); ++i) { const auto c = static_cast<unsigned char>(v.path[i]); if (c < 0x20 || c == 0x7f || (c == 0xc2 && i + 1 < v.path.size() && static_cast<unsigned char>(v.path[i + 1]) <= 0x9f)) throw Refusal("bad_value",0); }
+    if (v.ready.has_value()) {
+    if (*v.ready < 0LL || *v.ready > 9223372036854775807LL) throw Refusal("bad_value",0);
+    }
     if (wire_name(v.delivery).empty()) throw Refusal("bad_enum", 0);
     if (v.backing.has_value() && wire_name(*v.backing).empty()) throw Refusal("bad_enum", 0);
     if (v.device.has_value() && wire_name(*v.device).empty()) throw Refusal("bad_enum", 0);
@@ -990,6 +1008,14 @@ inline void enc_part(std::string& out, const Part& v, int depth) {
         out += ": ";
         esc(out, std::string(wire_name(*v.link_type)));
     }
+    if (v.ready.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "ready");
+        out += ": ";
+        num(out, *v.ready);
+    }
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -1062,6 +1088,9 @@ inline void enc_loan(std::string& out, const Loan& v, int depth) {
 inline void enc_lend_result(std::string& out, const LendResult& v, int depth) {
     if (const auto n = static_cast<std::uint64_t>(v.detail.size()); n > 512ULL) throw Refusal("bad_value",0);
     for (std::size_t i = 0; i < v.detail.size(); ++i) { const auto c = static_cast<unsigned char>(v.detail[i]); if (c < 0x20 || c == 0x7f || (c == 0xc2 && i + 1 < v.detail.size() && static_cast<unsigned char>(v.detail[i + 1]) <= 0x9f)) throw Refusal("bad_value",0); }
+    if (v.ended.has_value()) {
+    if (*v.ended < 0LL || *v.ended > 9223372036854775807LL) throw Refusal("bad_value",0);
+    }
     if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
     out += '{';
     out += '\n';
@@ -1090,6 +1119,14 @@ inline void enc_lend_result(std::string& out, const LendResult& v, int depth) {
         esc(out, "refusal");
         out += ": ";
         enc_oa_imported0(out, *v.refusal, depth + 1);
+    }
+    if (v.ended.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "ended");
+        out += ": ";
+        num(out, *v.ended);
     }
     out += '\n';
     pad(out, depth);
@@ -2156,6 +2193,10 @@ inline Part decode_part(Reader& r) {
                 if (seen & 1024u) r.refuse("duplicate_field");
                 seen |= 1024u;
                 wire_link_type = r.str();
+            } else if (key == "ready") {
+                if (seen & 2048u) r.refuse("duplicate_field");
+                seen |= 2048u;
+                v.ready = r.integer(INT64_MIN, INT64_MAX);
             } else {
                 r.refuse("unknown_field");
             }
@@ -2177,6 +2218,9 @@ inline Part decode_part(Reader& r) {
     if (v.offset < 0LL || v.offset > 9223372036854775807LL) r.refuse("bad_value");
     if (const auto n = static_cast<std::uint64_t>(v.path.size()); n != 0 && (n < 1ULL || n > 4096ULL)) r.refuse("bad_value");
     for (std::size_t i = 0; i < v.path.size(); ++i) { const auto c = static_cast<unsigned char>(v.path[i]); if (c < 0x20 || c == 0x7f || (c == 0xc2 && i + 1 < v.path.size() && static_cast<unsigned char>(v.path[i + 1]) <= 0x9f)) r.refuse("bad_value"); }
+    if (v.ready.has_value()) {
+    if (*v.ready < 0LL || *v.ready > 9223372036854775807LL) r.refuse("bad_value");
+    }
     if (wire_delivery) {
         const auto parsed = parse_delivery(*wire_delivery);
         if (!parsed) r.refuse("bad_enum");
@@ -2306,6 +2350,10 @@ inline LendResult decode_lend_result(Reader& r) {
                 if (seen & 8u) r.refuse("duplicate_field");
                 seen |= 8u;
                 v.refusal = decode_oa_imported0(r);
+            } else if (key == "ended") {
+                if (seen & 16u) r.refuse("duplicate_field");
+                seen |= 16u;
+                v.ended = r.integer(INT64_MIN, INT64_MAX);
             } else {
                 r.refuse("unknown_field");
             }
@@ -2320,6 +2368,9 @@ inline LendResult decode_lend_result(Reader& r) {
     if ((seen & 5u) != 5u) r.refuse("missing_field");
     if (const auto n = static_cast<std::uint64_t>(v.detail.size()); n > 512ULL) r.refuse("bad_value");
     for (std::size_t i = 0; i < v.detail.size(); ++i) { const auto c = static_cast<unsigned char>(v.detail[i]); if (c < 0x20 || c == 0x7f || (c == 0xc2 && i + 1 < v.detail.size() && static_cast<unsigned char>(v.detail[i + 1]) <= 0x9f)) r.refuse("bad_value"); }
+    if (v.ended.has_value()) {
+    if (*v.ended < 0LL || *v.ended > 9223372036854775807LL) r.refuse("bad_value");
+    }
     if (wire_outcome) {
         const auto parsed = parse_lend_outcome(*wire_outcome);
         if (!parsed) r.refuse("bad_enum");
@@ -3492,7 +3543,7 @@ struct LendingDispatcher:FrameWriter,FrameExchanger{Lending&handler;explicit Len
 template<class H,class=decltype(static_cast<Lending&>(*static_cast<H*>(nullptr)))>explicit LendingDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.storage/lend@2",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:ddbe5e618553b6ee916e46e7e7650e3cacf8bbe61270f2ba54a278721965ea91";}
+std::string describe_service_definition_hash()const{return "sha256:be84c1b8ffa148dbb8a34dd0454d18f8cccac700fb4ff1399aa61d18b31c72a2";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.storage/lend@2")throw DispatchError("unknown_service");
 if(v.method=="Lend"){
@@ -3584,6 +3635,7 @@ public:
             ops_ = o.ops_;
             views_ = std::move(o.views_);
             mapped_ = std::move(o.mapped_);
+            waited_ = std::move(o.waited_);
             read_ = o.read_;
             live_ = o.live_;
             o.live_ = false;
@@ -3614,6 +3666,34 @@ public:
         for (std::int64_t h : handles()) ops_->close(h);
     }
 
+    // Wait until the bytes of every entry whose role is key are in place:
+    // read each ready pipe's one byte and close the pipe. True at once when
+    // none of them has a ready pipe or each was already waited on and filled;
+    // false at the first pipe that ended without its byte, so those bytes will
+    // never come and the loan has ended. It sets no timer; the lender's exit
+    // ends the pipes. Throws ReceiveError for a key no entry names. Call it
+    // from one thread.
+    bool wait_part(std::string_view key) {
+        if (!live_) throw ReceiveError("handle");
+        bool named = false;
+        for (std::size_t i = 0; i < document_.parts.size(); ++i) {
+            const auto& e = document_.parts[i];
+            if (e.role != key) continue;
+            named = true;
+            if (!e.ready.has_value()) continue;
+            if (waited_[i] < 0) {
+                unsigned char byte = 0;
+                std::size_t n = 0;
+                const int rc = ops_->read_document(*e.ready, 1, &byte, &n);
+                waited_[i] = rc == 0 && n == 1 ? 1 : 0;
+                if (rc != 0) throw ReceiveError(rc == OA_HANDLE_EHANDLE ? "handle" : "document");
+            }
+            if (waited_[i] != 1) return false;
+        }
+        if (!named) throw ReceiveError("handle");
+        return true;
+    }
+
 private:
     friend ReceivedLoan receive_loan(std::int64_t handle, const oa_handle_ops& ops);
 
@@ -3632,6 +3712,9 @@ private:
             out.push_back(h);
         };
         for (const auto& e : document_.parts) add(e.handle);
+        for (std::size_t i = 0; i < document_.parts.size(); ++i) {
+            if (document_.parts[i].ready.has_value() && waited_[i] < 0) add(*document_.parts[i].ready);
+        }
         add(document_.lease);
         return out;
     }
@@ -3640,6 +3723,9 @@ private:
     const oa_handle_ops* ops_ = nullptr;
     std::vector<oa_handle_view> views_;
     std::vector<bool> mapped_;
+    // Each entry's wait_part answer: -1 before its ready pipe is read, then
+    // 1 filled or 0 ended.
+    std::vector<signed char> waited_;
     std::int64_t read_ = 0;  // the document handle's value, which read_document closed
     bool live_ = false;
 };
@@ -3661,7 +3747,7 @@ inline const char* handle_word(int code, const char* otherwise) {
 inline bool device_spans(const Loan& d) {
     for (std::size_t i = 0; i < d.parts.size(); ++i) {
         const auto& e = d.parts[i];
-        if (!(e.delivery == Delivery::Device)) continue;
+        if (!(e.delivery == Delivery::Device || e.delivery == Delivery::Promise)) continue;
         const Part* m = nullptr;
         for (const auto& x : d.parts) {
             if ((x.delivery == Delivery::Mapping) && x.role == e.role) {
@@ -3672,7 +3758,7 @@ inline bool device_spans(const Loan& d) {
         if (m == nullptr || e.length > m->length || e.offset > m->length - e.length) return false;
         for (std::size_t k = 0; k < i; ++k) {
             const auto& x = d.parts[k];
-            if ((x.delivery == Delivery::Device) && x.role == e.role && e.offset < x.offset + x.length) return false;
+            if ((x.delivery == Delivery::Device || x.delivery == Delivery::Promise) && x.role == e.role && e.offset < x.offset + x.length) return false;
         }
     }
     return true;
@@ -3696,13 +3782,27 @@ inline ReceivedLoan receive_loan(std::int64_t handle, const oa_handle_ops& ops) 
     const Loan& d = received.document_;
     received.views_.assign(d.parts.size(), oa_handle_view{});
     received.mapped_.assign(d.parts.size(), false);
+    received.waited_.assign(d.parts.size(), -1);
     bool read = false;
     const std::vector<std::int64_t> named = received.handles(&read);
     if (read) throw ReceiveError("handle");
+    for (std::size_t i = 0; i < d.parts.size(); ++i) {
+        if (!d.parts[i].ready.has_value()) continue;
+        const std::int64_t h = *d.parts[i].ready;
+        int count = 0;
+        for (const auto& x : d.parts) {
+            count += (x.handle == h) + (x.ready.has_value() && *x.ready == h);
+        }
+        count += (d.lease == h);
+        if (count > 1) throw ReceiveError("handle");
+    }
     for (std::int64_t h : named) {
         if ((rc = ops.no_inherit(h)) != 0) throw ReceiveError(detail::handle_word(rc, "handle"));
     }
     if (!detail::device_spans(d)) throw Refusal("bad_value", 0);
+    for (const auto& e : d.parts) {
+        if ((e.delivery == Delivery::Promise) != e.ready.has_value()) throw Refusal("bad_value", 0);
+    }
     for (std::size_t i = 0; i < d.parts.size(); ++i) {
         const auto& e = d.parts[i];
         if (!(e.delivery == Delivery::Mapping)) continue;

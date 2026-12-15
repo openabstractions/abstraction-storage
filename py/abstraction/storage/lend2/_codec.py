@@ -204,17 +204,25 @@ MAX_LOAN_BYTES = 65536
 @dataclasses.dataclass(kw_only=True)
 class Part:
     """One part of the lent content: one manifest entry, by its role, or the one
-    object lent. digest is the part's sha256: digest; length is its size in
-    bytes. handle is a per-process operating-system handle in the holding
-    process: a HANDLE value on Windows, a file descriptor elsewhere, never
-    meaningful in another process or on another machine. A link or copy part
-    carries handle 0 and reads its bytes from path. A mapping part carries
-    backing and no device; its bytes are offset..offset+length of the object
-    handle names, and writable is false. A device part carries device and no
-    backing. A link or copy part carries path, the file the loan placed in the
-    program's own folder, and a link part carries link_type. The generated code
-    checks every mapping part against its handle before the process reads a
-    byte."""
+    object lent. digest is the part's sha256: digest. A promise part's digest is
+    its role's object's, the mapping part's value; its bytes are
+    offset..offset+length of that object, and their own digest exists only after
+    the fill. length is its size in bytes. handle is a per-process
+    operating-system handle in the holding process: a HANDLE value on Windows, a
+    file descriptor elsewhere, never meaningful in another process or on another
+    machine. A link or copy part carries handle 0 and reads its bytes from path.
+    A mapping part carries backing and no device; its bytes are
+    offset..offset+length of the object handle names, and writable is false. A
+    device part carries device and no backing. A promise part carries device, no
+    backing, and ready. ready is the read end of a pipe, passed like handle;
+    present on promise parts only. The lender writes one byte when all bytes of
+    this part are in place. End of file without a byte means they will never
+    come. Read nothing of the part before the byte. The byte says nothing about
+    the digest check, which may still be running. The process needs no timeout:
+    if the lender dies, the pipe ends. A link or copy part carries path, the
+    file the loan placed in the program's own folder, and a link part carries
+    link_type. The generated code checks every mapping part against its handle
+    before the process reads a byte."""
 
     role: str = ""
     digest: str = ""
@@ -227,6 +235,7 @@ class Part:
     writable: bool = False
     path: str = ""
     link_type: LinkType | None = None
+    ready: int | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -257,12 +266,18 @@ class LendResult:
     the calling process, duplicated there by the lender; the caller passes them
     to the process it launches. detail is display-grade text naming the refused
     case, never a path; it is empty for lent. refusal carries the Rights
-    decision for abstraction.storage/lend when one was refused."""
+    decision for abstraction.storage/lend when one was refused. ended, present
+    with loan, is the read end of a pipe whose only write end the lender holds
+    (STO-L11): one cause byte, d for damaged bytes or r for a Return or a ledger
+    end, then end of file means the lender ended the loan; end of file alone
+    means the lender exited. The caller keeps ended and passes it to no other
+    process."""
 
     outcome: LendOutcome | None = None
     loan: Loan | None = None
     detail: str = ""
     refusal: _dependency_rights.RefusalDetail | None = None
+    ended: int | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -351,6 +366,8 @@ class _LendingLoansResult:
 
 
 def _write_part(out, v, depth):
+    if v.ready is not None and type(v.ready) is not int: raise Refusal("wrong_type", 0)
+    if v.ready is not None and not (-9223372036854775808 <= v.ready <= 9223372036854775807): raise Refusal("number_spelling", 0)
     if isinstance(v.role, str):
         _size = len(v.role.encode("utf-8", "surrogatepass"))
         if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
@@ -369,6 +386,9 @@ def _write_part(out, v, depth):
         _size = len(v.path.encode("utf-8", "surrogatepass"))
         if _size != 0 and (_size < 1 or _size > 4096): raise Refusal("bad_value", 0)
     if isinstance(v.path, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.path): raise Refusal("bad_value", 0)
+    if v.ready is not None:
+        if type(v.ready) is not int: raise Refusal("wrong_type", 0)
+        if v.ready < 0 or v.ready > 9223372036854775807: raise Refusal("bad_value", 0)
     _closed_enum(Delivery, v.delivery)
     if v.backing is not None:
         _closed_enum(Backing, v.backing)
@@ -446,6 +466,13 @@ def _write_part(out, v, depth):
         _esc(out, "link_type")
         out += b": "
         _esc(out, v.link_type)
+    if v.ready is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "ready")
+        out += b": "
+        _num(out, v.ready)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -529,10 +556,15 @@ def _write_loan(out, v, depth):
 
 
 def _write_lend_result(out, v, depth):
+    if v.ended is not None and type(v.ended) is not int: raise Refusal("wrong_type", 0)
+    if v.ended is not None and not (-9223372036854775808 <= v.ended <= 9223372036854775807): raise Refusal("number_spelling", 0)
     if isinstance(v.detail, str):
         _size = len(v.detail.encode("utf-8", "surrogatepass"))
         if _size > 512: raise Refusal("bad_value", 0)
     if isinstance(v.detail, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.detail): raise Refusal("bad_value", 0)
+    if v.ended is not None:
+        if type(v.ended) is not int: raise Refusal("wrong_type", 0)
+        if v.ended < 0 or v.ended > 9223372036854775807: raise Refusal("bad_value", 0)
     _closed_enum(LendOutcome, v.outcome)
     out += b"{"
     out += b"\n"
@@ -560,6 +592,13 @@ def _write_lend_result(out, v, depth):
         _esc(out, "refusal")
         out += b": "
         _write_oa_imported0(out, v.refusal, depth + 1)
+    if v.ended is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "ended")
+        out += b": "
+        _num(out, v.ended)
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -1271,6 +1310,11 @@ def _read_part(r):
                     raise r.refuse("duplicate_field")
                 seen |= 1024
                 v.link_type = r.string()
+            elif key == "ready":
+                if seen & 2048:
+                    raise r.refuse("duplicate_field")
+                seen |= 2048
+                v.ready = r.integer(-9223372036854775808, 9223372036854775807)
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -1295,6 +1339,8 @@ def _read_part(r):
     _size = len(v.path.encode("utf-8", "surrogatepass"))
     if _size != 0 and (_size < 1 or _size > 4096): raise r.refuse("bad_value")
     if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.path): raise r.refuse("bad_value")
+    if v.ready is not None:
+        if v.ready < 0 or v.ready > 9223372036854775807: raise r.refuse("bad_value")
     try:
         v.delivery = Delivery(v.delivery)
     except ValueError:
@@ -1446,6 +1492,11 @@ def _read_lend_result(r):
                     raise r.refuse("duplicate_field")
                 seen |= 8
                 v.refusal = _read_oa_imported0(r)
+            elif key == "ended":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.ended = r.integer(-9223372036854775808, 9223372036854775807)
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -1461,6 +1512,8 @@ def _read_lend_result(r):
     _size = len(v.detail.encode("utf-8", "surrogatepass"))
     if _size > 512: raise r.refuse("bad_value")
     if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.detail): raise r.refuse("bad_value")
+    if v.ended is not None:
+        if v.ended < 0 or v.ended > 9223372036854775807: raise r.refuse("bad_value")
     try:
         v.outcome = LendOutcome(v.outcome)
     except ValueError:
@@ -2394,9 +2447,9 @@ def serve_endpoint(frame, program, version, *services, closed=None):
     return _service_reply(request, "", DispatchError("unknown_service"))
 
 _SERVICE_RECORDS = {
-    "Part": (Part, [("role", "string", "never"), ("digest", "string", "never"), ("length", "i64", "never"), ("delivery", "enum", "never"), ("backing", "enum", "absent"), ("device", "enum", "absent"), ("handle", "i64", "never"), ("offset", "i64", "never"), ("writable", "bool", "never"), ("path", "string", "absent"), ("link_type", "enum", "absent"), ]),
+    "Part": (Part, [("role", "string", "never"), ("digest", "string", "never"), ("length", "i64", "never"), ("delivery", "enum", "never"), ("backing", "enum", "absent"), ("device", "enum", "absent"), ("handle", "i64", "never"), ("offset", "i64", "never"), ("writable", "bool", "never"), ("path", "string", "absent"), ("link_type", "enum", "absent"), ("ready", "i64", "absent"), ]),
     "Loan": (Loan, [("id", "string", "never"), ("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("parts", "list<Part>", "never"), ("lease", "i64", "never"), ("residence", "enum", "never"), ("proven", "bool", "never"), ]),
-    "LendResult": (LendResult, [("outcome", "enum", "never"), ("loan", "Loan", "absent"), ("detail", "string", "never"), ("refusal", "OAImported0", "absent"), ]),
+    "LendResult": (LendResult, [("outcome", "enum", "never"), ("loan", "Loan", "absent"), ("detail", "string", "never"), ("refusal", "OAImported0", "absent"), ("ended", "i64", "absent"), ]),
     "ReturnResult": (ReturnResult, [("outcome", "enum", "never"), ("detail", "string", "never"), ]),
     "LoanPage": (LoanPage, [("outcome", "enum", "never"), ("loans", "list<Loan>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ]),
     "OALendingLendArguments": (_LendingLendArguments, [("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("accepts", "list<enum>", "never"), ("devices", "list<enum>", "never"), ("resource_lease", "string", "never"), ]),
@@ -2605,13 +2658,13 @@ def _device_spans_loan(d):
     after that role's earlier device entries and apart from them
     (device_span; storage STO-N7)."""
     for i, e in enumerate(d.parts):
-        if not (e.delivery == "device"):
+        if not (e.delivery == "device" or e.delivery == "promise"):
             continue
         m = next((x for x in d.parts if (x.delivery == "mapping") and x.role == e.role), None)
         if m is None or e.length > m.length or e.offset > m.length - e.length:
             return False
         for x in d.parts[:i]:
-            if (x.delivery == "device") and x.role == e.role and e.offset < x.offset + x.length:
+            if (x.delivery == "device" or x.delivery == "promise") and x.role == e.role and e.offset < x.offset + x.length:
                 return False
     return True
 
@@ -2641,6 +2694,7 @@ class ReceivedLoan:
         self._ops = ops
         self._views = [None] * len(document.parts)
         self._read = None  # the document handle's value, which read_document closed
+        self._waited = {}  # each entry's wait_part answer, once its pipe is read
 
     def _handles(self):
         """Every handle the document names but the document handle's value."""
@@ -2651,9 +2705,49 @@ class ReceivedLoan:
         for e in self.document.parts:
             if e.handle not in out:
                 out.append(e.handle)
+        for i, e in enumerate(self.document.parts):
+            if e.ready is not None and i not in self._waited and e.ready not in out:
+                out.append(e.ready)
         if self.document.lease not in out:
             out.append(self.document.lease)
         return out
+
+    def _ready_apart(self):
+        """Whether no ready pipe's value is named twice in the document."""
+        named = [e.handle for e in self.document.parts]
+        named += [e.ready for e in self.document.parts if e.ready is not None]
+        named.append(self.document.lease)
+        return all(named.count(e.ready) == 1 for e in self.document.parts if e.ready is not None)
+
+    def wait_part(self, key):
+        """Wait until the bytes of every entry whose role is key are in
+        place: read each ready pipe's one byte and close the pipe. True at
+        once when none of them has a ready pipe or each was already waited on
+        and filled; False at the first pipe that ended without its byte, so
+        those bytes will never come and the loan has ended. It sets no timer;
+        the lender's exit ends the pipes. Raises ReceiveError for a key no
+        entry names. Call it from one thread."""
+        if self.document is None:
+            raise ReceiveError("handle")
+        named = False
+        for i, e in enumerate(self.document.parts):
+            if e.role != key:
+                continue
+            named = True
+            if e.ready is None:
+                continue
+            if i not in self._waited:
+                try:
+                    data = self._ops.read_document(e.ready, 1)
+                except Exception as err:
+                    self._waited[i] = False
+                    raise _receive_word(err, "handle") from err
+                self._waited[i] = len(data) == 1
+            if not self._waited[i]:
+                return False
+        if not named:
+            raise ReceiveError("handle")
+        return True
 
     def mapped(self, key):
         """The read-only memoryview of the region whose role is key, or None."""
@@ -2698,7 +2792,7 @@ def receive_loan(handle, ops):
     received._read = handle
     d = received.document
     try:
-        if handle in received._named():
+        if handle in received._named() or not received._ready_apart():
             raise ReceiveError("handle")
         for h in received._handles():
             try:
@@ -2707,6 +2801,9 @@ def receive_loan(handle, ops):
                 raise _receive_word(err, "handle") from err
         if not _device_spans_loan(d):
             raise Refusal("bad_value", 0)
+        for e in d.parts:
+            if (e.delivery == "promise") != (e.ready is not None):
+                raise Refusal("bad_value", 0)
         for i, e in enumerate(d.parts):
             if not (e.delivery == "mapping"):
                 continue
@@ -2758,9 +2855,9 @@ def _check_oa_imported0(v, depth, limit):
 _NAMED_IMPORTED["OAImported0"] = (_Imported0, _check_oa_imported0)
 
 _NAMED_RECORDS = {
-    "Part": (Part, [("role", "string", "never"), ("digest", "string", "never"), ("length", "i64", "never"), ("delivery", "enum", "never"), ("backing", "enum", "absent"), ("device", "enum", "absent"), ("handle", "i64", "never"), ("offset", "i64", "never"), ("writable", "bool", "never"), ("path", "string", "absent"), ("link_type", "enum", "absent"), ]),
+    "Part": (Part, [("role", "string", "never"), ("digest", "string", "never"), ("length", "i64", "never"), ("delivery", "enum", "never"), ("backing", "enum", "absent"), ("device", "enum", "absent"), ("handle", "i64", "never"), ("offset", "i64", "never"), ("writable", "bool", "never"), ("path", "string", "absent"), ("link_type", "enum", "absent"), ("ready", "i64", "absent"), ]),
     "Loan": (Loan, [("id", "string", "never"), ("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("parts", "list<Part>", "never"), ("lease", "i64", "never"), ("residence", "enum", "never"), ("proven", "bool", "never"), ]),
-    "LendResult": (LendResult, [("outcome", "enum", "never"), ("loan", "Loan", "absent"), ("detail", "string", "never"), ("refusal", "OAImported0", "absent"), ]),
+    "LendResult": (LendResult, [("outcome", "enum", "never"), ("loan", "Loan", "absent"), ("detail", "string", "never"), ("refusal", "OAImported0", "absent"), ("ended", "i64", "absent"), ]),
     "ReturnResult": (ReturnResult, [("outcome", "enum", "never"), ("detail", "string", "never"), ]),
     "LoanPage": (LoanPage, [("outcome", "enum", "never"), ("loans", "list<Loan>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ]),
 }

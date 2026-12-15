@@ -746,6 +746,9 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 	if c.ctx.Err() != nil {
 		return result(api.CommitOutcomeUnavailable)
 	}
+	// A started Commit finishes once whether or not its caller still waits:
+	// a cut here would drop the whole staged upload.
+	c.ctx = context.WithoutCancel(c.ctx)
 	drop := func(outcome string, forget bool) (api.CommitResult, error) {
 		var closeErr error
 		if u.file != nil {

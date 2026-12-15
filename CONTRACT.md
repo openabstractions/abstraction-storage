@@ -1519,6 +1519,33 @@ document and `lend.thrift` keeps `lend@1` as written.
   `no_acceptable_delivery` until modelbridge's placement code moves under it.
   Rights check it as `loan@1` until the security review folds
   `abstraction.storage/borrow` into `abstraction.storage/lend`.
+- **[STO-L10] A promise part.** A `promise` part is a device part still
+  being filled. Its `ready` is the read end of a pipe whose only write end
+  the lender holds: one byte means filled, end of file means the part will
+  never arrive and the loan has ended. The process reads none of the part
+  before the byte. Before the byte, every byte the process can reach is zero
+  or the part's own. The lender makes a `promise` only when `accepts` lists
+  it, and only for a part it is still filling. A `promise` part's `digest`
+  is the digest of its role's object, the value of that role's `mapping`
+  part; every other part's is that of its own bytes (STO-N1). The lender
+  proves the filled bytes alongside the fill and after it, and loading never
+  waits for that proof (STO-L11 carries the outcome). A borrower reads a `promise`
+  part's kind as "proof pending". Every other delivery's bytes were proven
+  before the loan. A borrower that receives `d` on the ended pipe of a loan
+  with a `promise` part ends every call that read that part as failed with
+  detail `part:proof_failed`, drops what it computed from the part, and
+  returns the loan. A call that read a part whose proof is pending holds its
+  terminal state until the loan's proof has held or failed.
+- **[STO-L11] The ended pipe.** `LendResult.ended` is the read end of a pipe
+  whose only write end the lender holds. One byte, `d` or `r`, then end of
+  file means the lender ended the loan; end of file alone means the lender
+  exited. The caller keeps it and passes it to no other process. Before its
+  cause byte the lender may write `p` once, meaning every promise part's
+  bytes matched their digests; the pipe stays open after `p`. The lender
+  writes `p` only on a loan that carries a `promise` part, which it makes
+  only for a borrower whose `accepts` lists `promise`. A restarted lender
+  adopts no loans; a borrower whose ended pipe reached end of file gets a
+  new pipe with its next Lend.
 
 ## Bounds
 

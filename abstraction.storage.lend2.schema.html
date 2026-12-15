@@ -85,6 +85,7 @@
 <tr><td>9</td><td><code>writable</code></td><td><code>bool</code></td><td>required</td><td>—</td></tr>
 <tr><td>10</td><td><code>path</code></td><td><code>string</code></td><td>optional · omitted when absent; length 1..4096 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
 <tr><td>11</td><td><code>link_type</code></td><td><code>LinkType</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+<tr><td>12</td><td><code>ready</code></td><td><code>i64</code></td><td>optional · omitted when absent; range 0..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
 </tbody></table></div>
 <h3 id="struct-Loan"><code>Loan</code></h3>
 <p class="meta">the document <span class="tag">[DEF-A1]</span> · unknown fields <code>refuse</code></p>
@@ -109,6 +110,7 @@
 <tr><td>2</td><td><code>loan</code></td><td><code>Loan</code></td><td>optional · omitted when absent</td><td>—</td></tr>
 <tr><td>3</td><td><code>detail</code></td><td><code>string</code></td><td>required; length ..512 UTF-8 bytes; pattern no_control; refusal <code>bad_value</code></td><td>—</td></tr>
 <tr><td>4</td><td><code>refusal</code></td><td><code>rights.RefusalDetail</code></td><td>optional · omitted when absent</td><td>—</td></tr>
+<tr><td>5</td><td><code>ended</code></td><td><code>i64</code></td><td>optional · omitted when absent; range 0..9223372036854775807; refusal <code>bad_value</code></td><td>—</td></tr>
 </tbody></table></div>
 <h3 id="struct-ReturnResult"><code>ReturnResult</code></h3>
 <p class="meta">unknown fields <code>refuse</code></p>

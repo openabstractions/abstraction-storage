@@ -225,7 +225,7 @@ func (h *Host) Serve(ctx context.Context) error {
 			defer h.workers.Done()
 			defer release()
 			defer conn.Close()
-			callCtx, cancel := context.WithTimeout(h.ctx, 35*time.Second)
+			callCtx, cancel := context.WithCancel(h.ctx)
 			defer cancel()
 			call, e := listen.ReceiveFramed(callCtx, conn, listen.Program, MaxFrameBytes)
 			if call != nil {
@@ -360,7 +360,14 @@ func (h *Component) Services(call *listen.FramedCall, callCtx context.Context) [
 	// shutdown must also cancel in-flight policy decisions on a shared endpoint.
 	active, cancel := context.WithCancel(callCtx)
 	stop := context.AfterFunc(h.ctx, cancel)
-	context.AfterFunc(active, func() { stop() })
+	stopCaller, endCaller := func() bool { return false }, func() {}
+	if call != nil {
+		// A handler also ends when its caller closes or its timeout_ms runs out.
+		var caller context.Context
+		caller, endCaller = api.CallContext(call.WaitContext(), call.Frame)
+		stopCaller = context.AfterFunc(caller, cancel)
+	}
+	context.AfterFunc(active, func() { stop(); stopCaller(); endCaller() })
 	callCtx = active
 	var peer *identity.Peer
 	if call != nil {
