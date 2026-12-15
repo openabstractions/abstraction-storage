@@ -216,16 +216,16 @@ func (h *Host) Serve(ctx context.Context) error {
 			}
 			return e
 		}
-		release, admitted := h.slots.Take(conn)
+		place, admitted := h.slots.TakePlace(conn)
 		if !admitted {
 			continue
 		}
 		h.workers.Add(1)
 		go func() {
 			defer h.workers.Done()
-			defer release()
+			defer place.Release()
 			defer conn.Close()
-			callCtx, cancel := context.WithCancel(h.ctx)
+			callCtx, cancel := context.WithCancel(listen.WithPlace(h.ctx, place))
 			defer cancel()
 			call, e := listen.ReceiveFramed(callCtx, conn, listen.Program, MaxFrameBytes)
 			if call != nil {
@@ -237,7 +237,7 @@ func (h *Host) Serve(ctx context.Context) error {
 					reply, private = h.Component.archiveKeep(call, callCtx, h.spawn)
 				}
 				if !private {
-					reply, e = api.ServeEndpoint(call.Frame, "openabstractions", "", h.Component.Services(call, callCtx)...)
+					reply, e = api.ServeEndpointContext(listen.CallContext(call), call.Frame, "openabstractions", "", h.Component.Services(call, callCtx)...)
 				}
 				if e == nil {
 					e = call.Reply(reply)
@@ -368,7 +368,6 @@ func (h *Component) Services(call *listen.FramedCall, callCtx context.Context) [
 		stopCaller = context.AfterFunc(caller, cancel)
 	}
 	context.AfterFunc(active, func() { stop(); stopCaller(); endCaller() })
-	callCtx = active
 	var peer *identity.Peer
 	if call != nil {
 		proven, err := call.Peer()
@@ -376,6 +375,13 @@ func (h *Component) Services(call *listen.FramedCall, callCtx context.Context) [
 			peer = proven
 		}
 	}
+	return h.servicesFor(active, Caller{Peer: peer}, call)
+}
+
+// servicesFor serves a caller named by its proven Peer: its subject and scope
+// are the native binding the Peer proves, and every enabled service is served.
+func (h *Component) servicesFor(callCtx context.Context, caller Caller, call *listen.FramedCall) []api.ServedService {
+	peer := caller.Peer
 	scope := ""
 	if binding := receivingNativeBinding(peer, h.owner); binding != nil {
 		scope = binding.owner.scope()
@@ -407,6 +413,7 @@ func (h *Component) Services(call *listen.FramedCall, callCtx context.Context) [
 	}
 	return services
 }
+
 func callerScope(peer *identity.Peer, owner string) string {
 	scope, _ := callerCapture(peer, owner)
 	return scope

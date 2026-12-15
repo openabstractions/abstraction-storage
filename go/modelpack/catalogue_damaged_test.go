@@ -15,7 +15,7 @@ import (
 // read by path first, while OA's own file keeps the entry's say.
 func TestAPlainFileIsMarkedDamagedOnce(t *testing.T) {
 	dir := t.TempDir()
-	c, err := OpenCatalogue(CatalogueOptions{Dir: filepath.Join(dir, "catalogue"), KeepPlain: true, Logf: t.Logf})
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: filepath.Join(dir, "catalogue"), KeepPlain: true, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}

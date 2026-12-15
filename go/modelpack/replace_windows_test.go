@@ -82,7 +82,7 @@ func (b *storeBed) reopen(t *testing.T) {
 	t.Helper()
 	policy := DefaultPackPolicy()
 	policy.ReplacePlain = true
-	c, err := OpenCatalogue(CatalogueOptions{Dir: b.folders.Catalogue, Policy: &policy, PathReaders: noReaders, Logf: b.logs.logf})
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: b.folders.Catalogue, Policy: &policy, PathReaders: noReaders, Logf: b.logs.logf})
 	if err != nil {
 		t.Fatal(err)
 	}

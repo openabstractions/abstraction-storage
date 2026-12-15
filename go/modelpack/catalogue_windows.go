@@ -44,8 +44,18 @@ func removePlain(r Representation, names int) error {
 	case size != r.Size || identity != r.Identity:
 		return errors.New("it holds another file than the one recorded")
 	}
-	disposition := struct{ DeleteFile bool }{true}
-	err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, (*byte)(unsafe.Pointer(&disposition)), uint32(unsafe.Sizeof(disposition)))
+	// The name goes through this handle and the read-only mark stays on the
+	// file: FILE_ATTRIBUTE_READONLY belongs to the file, so clearing it to
+	// delete one name would clear it for every other name (layout.Unlink).
+	flags := uint32(windows.FILE_DISPOSITION_DELETE | windows.FILE_DISPOSITION_POSIX_SEMANTICS |
+		windows.FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE)
+	err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfoEx, (*byte)(unsafe.Pointer(&flags)), uint32(unsafe.Sizeof(flags)))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
+		// Older systems delete through the plain disposition, which a
+		// read-only file refuses: it stays.
+		disposition := struct{ DeleteFile bool }{true}
+		err = windows.SetFileInformationByHandle(h, windows.FileDispositionInfo, (*byte)(unsafe.Pointer(&disposition)), uint32(unsafe.Sizeof(disposition)))
+	}
 	// DELETE access was granted at the open: a refusal now, on a file that
 	// is not read-only, is a mapped view of it in another program.
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) && info.FileAttributes&windows.FILE_ATTRIBUTE_READONLY == 0 {
@@ -116,4 +126,92 @@ func tryLockFolder(path string) (unlock func(), held bool, err error) {
 // reading the file, or a scanner holding it.
 func inUse(err error) bool {
 	return errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION) || errors.Is(err, errMapped)
+}
+
+// renameFellBack hears the error of an extended rename a system refused
+// before renameOver falls back to os.Rename; a test listens.
+var renameFellBack = func(error) {}
+
+// renameOver renames from over to in one step through a handle of from,
+// replacing to even when to is read-only, and leaves the read-only mark of
+// the file to led to on that file's other names. Systems without the
+// extended rename class rename as os.Rename does.
+func renameOver(from, to string) error {
+	p, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	target, err := windows.UTF16FromString(to)
+	if err != nil {
+		return err
+	}
+	h, err := windows.CreateFile(p, windows.DELETE|windows.SYNCHRONIZE, windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return &os.PathError{Op: "open", Path: from, Err: err}
+	}
+	defer windows.CloseHandle(h)
+	const (
+		replaceIfExists = 0x1
+		posixSemantics  = 0x2
+		ignoreReadOnly  = 0x40
+	)
+	// FILE_RENAME_INFO: Flags, RootDirectory, FileNameLength, FileName.
+	type renameInfo struct {
+		Flags          uint32
+		RootDirectory  windows.Handle
+		FileNameLength uint32
+		FileName       [1]uint16
+	}
+	head := unsafe.Offsetof(renameInfo{}.FileName)
+	buf := make([]byte, head+uintptr(len(target))*2)
+	info := (*renameInfo)(unsafe.Pointer(&buf[0]))
+	info.Flags = replaceIfExists | posixSemantics | ignoreReadOnly
+	info.FileNameLength = uint32((len(target) - 1) * 2)
+	copy(unsafe.Slice((*uint16)(unsafe.Pointer(&buf[head])), len(target)), target)
+	err = windows.SetFileInformationByHandle(h, windows.FileRenameInfoEx, &buf[0], uint32(len(buf)))
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) || errors.Is(err, windows.ERROR_NOT_SUPPORTED) || errors.Is(err, windows.ERROR_INVALID_FUNCTION) {
+		renameFellBack(err)
+		return os.Rename(from, to)
+	}
+	if err != nil {
+		return &os.PathError{Op: "rename", Path: from, Err: err}
+	}
+	return nil
+}
+
+// openGuard opens path for reading with writes of others refused; renames
+// and deletions of its names stay allowed.
+func openGuard(path string) (*os.File, error) {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.CreateFile(p, windows.GENERIC_READ, windows.FILE_SHARE_READ|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), path), nil
+}
+
+// sameContentBinding reports that two bindings name one file of one size
+// and last-write time: "windows:<volume>:<id>:<size>:<written>" and what
+// follows, the change journal's place, may differ.
+func sameContentBinding(a, b string) bool {
+	return bindingHead(a, 5) != "" && bindingHead(a, 5) == bindingHead(b, 5)
+}
+
+// renameAside gives the file at from the name to; an existing to is never
+// replaced.
+func renameAside(from, to string) error {
+	f, err := windows.UTF16PtrFromString(from)
+	if err != nil {
+		return err
+	}
+	t, err := windows.UTF16PtrFromString(to)
+	if err != nil {
+		return err
+	}
+	return windows.MoveFileEx(f, t, 0)
 }

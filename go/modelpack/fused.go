@@ -22,6 +22,13 @@ func escapePass(view []byte, units []ChunkEntry, patches []*fixedPatch) func(spa
 	if !slices.ContainsFunc(patches, func(p *fixedPatch) bool { return p != nil }) {
 		return nil
 	}
+	return spanEscaper(view, units, patches)
+}
+
+// spanEscaper is escapePass with no check for escapes: made before the
+// decode, it reads each unit's patch when a span is passed, so a span may
+// be passed as soon as every unit touching it is decoded.
+func spanEscaper(view []byte, units []ChunkEntry, patches []*fixedPatch) func(span int) func(block []byte) {
 	// refs[u] counts the spans whose pass has not finished unit u.
 	refs := make([]atomic.Int32, len(units))
 	for i := range units {

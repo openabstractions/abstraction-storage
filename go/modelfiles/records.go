@@ -3,6 +3,8 @@ package modelfiles
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
+	"github.com/openabstractions/abstraction-identity/go/recordfile"
 )
 
 // SpanRecord is OA's own record of an object (INF-MS7): its "sha256:"
@@ -56,10 +59,43 @@ func BindingJournaled(b string) bool {
 }
 
 // recordFile is a record as stored, bound to the span size it was made with.
+// Self is the hex SHA-256 of the record's encoding with Self empty; a record
+// of recordVersion carries it, one of version 1 does not.
 type recordFile struct {
 	Version int   `json:"version"`
 	Span    int64 `json:"span"`
 	SpanRecord
+	Self string `json:"self,omitempty"`
+}
+
+// recordVersion is the format Put writes. A reader of version 1 alone
+// reads it as no record.
+const recordVersion = 2
+
+// selfDigest is the digest a record of recordVersion carries of itself.
+func (rf recordFile) selfDigest() (string, error) {
+	rf.Self = ""
+	data, err := json.Marshal(rf)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]), nil
+}
+
+// trusted reports whether a stored record may be used: one of
+// recordVersion whose own digest holds, or one of version 1 that names a
+// file, proven once by an earlier release. A version 1 record that names
+// no file is read as none, and the file is met for the first time.
+func (rf recordFile) trusted() bool {
+	switch rf.Version {
+	case 1:
+		return rf.Self == "" && len(rf.Bindings) > 0
+	case recordVersion:
+		self, err := rf.selfDigest()
+		return err == nil && rf.Self == self
+	}
+	return false
 }
 
 // chunkCount is the number of ChunkSize spans of an object of n bytes.
@@ -140,12 +176,16 @@ func (r *SpanRecords) path(digest string) (string, error) {
 }
 
 // Lookup answers the record of the object digest names. A missing record,
-// and one that does not parse, names another digest, was made with another
-// span size or holds the wrong number of spans, is answered as none: the
-// next fill hashes the whole object again.
+// and one that does not parse, fails its own digest, names another digest,
+// was made with another span size or holds the wrong number of spans, is
+// answered as none: the next fill hashes the whole object again, and its
+// proof writes the record anew. A record of version 1 is answered as it is
+// when it names a file, and as none otherwise; it gains its own digest only
+// when a proof writes it.
+//
+// Lookup takes no lock: each record is replaced whole, so a read finds the
+// old record or the new one, also while a Put waits for a held file.
 func (r *SpanRecords) Lookup(digest string) (SpanRecord, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
 	return r.lookup(digest)
 }
 
@@ -154,7 +194,9 @@ func (r *SpanRecords) lookup(digest string) (SpanRecord, bool) {
 	if err != nil {
 		return SpanRecord{}, false
 	}
-	f, err := os.Open(p)
+	// The record opens with delete sharing, so a writer's replace never
+	// waits for this read; the read keeps the record it opened.
+	f, err := recordfile.Open(p)
 	if err != nil {
 		return SpanRecord{}, false
 	}
@@ -166,7 +208,7 @@ func (r *SpanRecords) lookup(digest string) (SpanRecord, bool) {
 	var rf recordFile
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
-	if dec.Decode(&rf) != nil || rf.Version != 1 || rf.Span != ChunkSize || rf.Digest != digest || rf.check() != nil {
+	if dec.Decode(&rf) != nil || !rf.trusted() || rf.Span != ChunkSize || rf.Digest != digest || rf.check() != nil {
 		return SpanRecord{}, false
 	}
 	return rf.SpanRecord, true
@@ -176,7 +218,12 @@ func (r *SpanRecords) lookup(digest string) (SpanRecord, bool) {
 // same spans keeps its bindings, except an older one of a file rec names
 // again. Only OA's own hashing makes a record: a fill that hashed every
 // byte, and a packer that hashed the object it packed.
-func (r *SpanRecords) Put(rec SpanRecord) error {
+//
+// While another process holds the record's file, Put tries again until ctx
+// ends; it then answers ctx's error with the refusal, which names the file,
+// and removes its partly written copy. Puts of one store run one at a time,
+// so a merge of bindings sees the record the previous Put wrote.
+func (r *SpanRecords) Put(ctx context.Context, rec SpanRecord) error {
 	if err := rec.check(); err != nil {
 		return err
 	}
@@ -192,7 +239,11 @@ func (r *SpanRecords) Put(rec SpanRecord) error {
 		})
 		rec.Bindings = append(kept, rec.Bindings...)
 	}
-	data, err := json.Marshal(recordFile{Version: 1, Span: ChunkSize, SpanRecord: rec})
+	rf := recordFile{Version: recordVersion, Span: ChunkSize, SpanRecord: rec}
+	if rf.Self, err = rf.selfDigest(); err != nil {
+		return err
+	}
+	data, err := json.Marshal(rf)
 	if err != nil {
 		return err
 	}
@@ -203,7 +254,7 @@ func (r *SpanRecords) Put(rec SpanRecord) error {
 	_, err = tmp.Write(data)
 	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = os.Rename(tmp.Name(), p)
+		err = recordfile.Replace(ctx, tmp.Name(), p)
 	}
 	if err != nil {
 		//unchecked: removing a partly written record of this call; the write error is what the caller is told
@@ -224,3 +275,39 @@ func (r *SpanRecords) Put(rec SpanRecord) error {
 // the same span; it writes no byte of another span. A nil finish, or a nil
 // function for a span, leaves the bytes as decode wrote them.
 type Decoder func(ctx context.Context, view []byte, spans []string) (finish func(span int) func(block []byte), err error)
+
+// FedDecoder is a Decoder that also tells feed each span whose bytes it has
+// placed for good.
+type FedDecoder func(ctx context.Context, view []byte, spans []string, feed *SpanFeed) (finish func(span int) func(block []byte), err error)
+
+// SpanFeed carries the spans of a fill whose bytes are final to the hash
+// workers that check them. A nil feed takes nothing.
+type SpanFeed struct {
+	ready []chan struct{}
+	once  []sync.Once
+}
+
+func newSpanFeed(n int) *SpanFeed {
+	f := &SpanFeed{ready: make([]chan struct{}, n), once: make([]sync.Once, n)}
+	for i := range f.ready {
+		f.ready[i] = make(chan struct{})
+	}
+	return f
+}
+
+// Done says span's bytes are final. It may be called more than once.
+func (f *SpanFeed) Done(span int) {
+	if f == nil || span < 0 || span >= len(f.ready) {
+		return
+	}
+	f.once[span].Do(func() { close(f.ready[span]) })
+}
+
+func (f *SpanFeed) all() {
+	if f == nil {
+		return
+	}
+	for i := range f.ready {
+		f.Done(i)
+	}
+}

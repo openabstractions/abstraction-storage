@@ -60,7 +60,7 @@ func newStoreBed(t *testing.T, replace bool) *storeBed {
 	}
 	policy := DefaultPackPolicy()
 	policy.ReplacePlain = replace
-	if b.runtime, err = OpenCatalogue(CatalogueOptions{Dir: b.folders.Catalogue, Policy: &policy, PathReaders: noReaders, Logf: b.logs.logf}); err != nil {
+	if b.runtime, err = OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: b.folders.Catalogue, Policy: &policy, PathReaders: noReaders, Logf: b.logs.logf}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(b.models, 0o700); err != nil {
@@ -88,7 +88,7 @@ func (b *storeBed) pack(t *testing.T, name string, data []byte) (IngestFile, Ing
 
 func (b *storeBed) loader(t *testing.T, cond Conditions) *Loader {
 	t.Helper()
-	l, err := OpenLoader(b.root, LoaderOptions{Name: "test", Conditions: cond, Workers: 2, Logf: b.logs.logf})
+	l, err := OpenLoader(b.root, LoaderOptions{Context: t.Context(), Name: "test", Conditions: cond, Workers: 2, Logf: b.logs.logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestCatalogueWritersInTwoProcessesLoseNothing(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	other, err := OpenCatalogue(CatalogueOptions{Dir: b.folders.Catalogue, KeepPlain: true, Logf: b.logs.logf})
+	other, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: b.folders.Catalogue, KeepPlain: true, Logf: b.logs.logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -537,8 +537,17 @@ func TestLoaderReadFailureIsNoDamage(t *testing.T) {
 	f, r := b.pack(t, "model.safetensors", data)
 	l := b.loader(t, mainsIdleConditions{})
 	var told error
+	var outcome ProofOutcome
 	failed := fmt.Errorf("%w: unit at 0: %w", ErrCorrupt, &os.PathError{Op: "read", Path: r.Package, Err: syscall.Errno(21)})
-	l.settleProof(Representation{Kind: KindArchive, Digest: r.Admission.Archive}, f.Digest, failed, diskProof(f.Digest), func(err error) { told = err })
+	l.settleProof(Representation{Kind: KindArchive, Digest: r.Admission.Archive}, f.Digest, failed, diskProof(f.Digest), func(o ProofOutcome, err error) {
+		outcome = o
+		if o == ProofDamaged {
+			told = err
+		}
+	})
+	if outcome != ProofReadFailed {
+		t.Fatalf("the lender was told outcome %d, want ProofReadFailed", outcome)
+	}
 	e, _ := b.runtime.Lookup(f.Digest)
 	i := slices.IndexFunc(e.Representations, func(x Representation) bool { return x.Kind == KindArchive })
 	if i < 0 || e.Representations[i].Damaged || e.Representations[i].FillProven || told != nil {

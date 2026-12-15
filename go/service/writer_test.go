@@ -132,7 +132,7 @@ func (k *writerCase) restart(t *testing.T, now func() time.Time) {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.close)
-	k.w, k.c = w, writeReceiver{w, "account-program", nil, context.Background()}
+	k.w, k.c = w, writeReceiver{writers: w, scope: "account-program", ctx: context.Background()}
 }
 
 // stopOwners rewrites every owner record under root to name a process that
@@ -538,7 +538,13 @@ func TestWriterMismatchExpiryLimitsAndClose(t *testing.T) {
 			t.Fatal(i, r)
 		}
 	}
-	if r, _ := k.c.Begin("scope-limit-overflow", named([]byte("overflow")), 1); r.Outcome.String() != "exhausted" {
+	// A fifth upload waits in line; a caller whose context ends first is
+	// answered exhausted.
+	ended, cancel := context.WithCancel(context.Background())
+	waitThenEnd(t, cancel)
+	over := k.c
+	over.ctx = ended
+	if r, _ := over.Begin("scope-limit-overflow", named([]byte("overflow")), 1); r.Outcome.String() != "exhausted" {
 		t.Fatal(r)
 	}
 	k.w.close()
@@ -589,5 +595,99 @@ func TestWriterFlushesAFoundObjectBeforePresent(t *testing.T) {
 	present, _ := k.c.Begin(strings.Repeat("v", 32), digest, int64(len(body)))
 	if present.Outcome.String() != "present" {
 		t.Fatalf("a found object answered %v after its folder flushed", present.Outcome)
+	}
+}
+
+// A Begin beyond the live uploads of its app waits in line and starts when
+// one of them ends.
+func TestWriterBeginWaitsForAPlace(t *testing.T) {
+	k := newWriterCase(t, 100)
+	var first string
+	for i := 0; i < MaxUploadsPerScope; i++ {
+		r, _ := k.c.Begin(fmt.Sprintf("place-in-line-%06d", i), named([]byte{byte(i)}), 1)
+		if r.Outcome.String() != "started" {
+			t.Fatal(i, r)
+		}
+		if i == 0 {
+			first = r.Upload.Handle
+		}
+	}
+	waiting := make(chan string, 1)
+	go func() {
+		r, _ := k.c.Begin("place-in-line-waiting", named([]byte("waiting")), 7)
+		waiting <- r.Outcome.String()
+	}()
+	k.put(t, first, []byte{0}, 0)
+	if r, _ := k.c.Commit(first); r.Outcome.String() != "committed" {
+		t.Fatal(r)
+	}
+	select {
+	case r := <-waiting:
+		if r != "started" {
+			t.Fatal(r)
+		}
+	case <-t.Context().Done():
+		t.Fatal("the waiting Begin did not start when a place freed")
+	}
+}
+
+// waitThenEnd ends a Begin's context once it waits in line for a place.
+func waitThenEnd(t *testing.T, cancel context.CancelFunc) {
+	old := beginWaiting
+	beginWaiting = cancel
+	t.Cleanup(func() { beginWaiting = old; cancel() })
+}
+
+// Three Begins wait in line; two places free, and the two oldest take them.
+// The third waits on, and answers exhausted when its caller's time ends.
+func TestWriterLineServesTheOldestFirst(t *testing.T) {
+	k := newWriterCase(t, 100)
+	var live []string
+	for i := 0; i < MaxUploadsPerScope; i++ {
+		r, _ := k.c.Begin(fmt.Sprintf("line-live-%010d", i), named([]byte{byte(i)}), 1)
+		if r.Outcome.String() != "started" {
+			t.Fatal(i, r)
+		}
+		live = append(live, r.Upload.Handle)
+	}
+	inLine := make(chan struct{})
+	old := beginWaiting
+	beginWaiting = func() { inLine <- struct{}{} }
+	t.Cleanup(func() { beginWaiting = old })
+	answers := make([]chan string, 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	for i := range answers {
+		answers[i] = make(chan string, 1)
+		c := k.c
+		if i == 2 {
+			c.ctx = ctx
+		}
+		go func() {
+			r, _ := c.Begin(fmt.Sprintf("line-wait-%010d", i), named([]byte{byte(100 + i)}), 1)
+			answers[i] <- r.Outcome.String()
+		}()
+		<-inLine
+	}
+	beginWaiting = func() {}
+	for i, handle := range live[:2] {
+		k.put(t, handle, []byte{byte(i)}, 0)
+		if r, _ := k.c.Commit(handle); r.Outcome.String() != "committed" {
+			t.Fatal(r)
+		}
+	}
+	for i := range 2 {
+		if got := <-answers[i]; got != "started" {
+			t.Fatalf("waiter %d answered %s", i, got)
+		}
+	}
+	select {
+	case got := <-answers[2]:
+		t.Fatalf("the third waiter took a place: %s", got)
+	default:
+	}
+	cancel()
+	if got := <-answers[2]; got != "exhausted" {
+		t.Fatalf("the third waiter answered %s when its time ended", got)
 	}
 }

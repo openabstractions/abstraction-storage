@@ -11,6 +11,7 @@ import (
 
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
+	"github.com/openabstractions/abstraction-identity/remote"
 )
 
 const nativeScopeProfile = "owner-native-program@1"
@@ -42,10 +43,10 @@ func (n nativeOwner) valid(scope string) bool {
 		!strings.ContainsAny(n.Account, "\x00\r\n") && n.validProgram() && n.scope() == scope
 }
 
-// validProgram accepts a box subject observed as itself, and any other subject
-// program observed as a clean absolute image.
+// validProgram accepts a box subject or a paired key's remote subject observed
+// as itself, and any other subject program observed as a clean absolute image.
 func (n nativeOwner) validProgram() bool {
-	if identity.ValidOneBoxSubject(n.Program) {
+	if identity.ValidOneBoxSubject(n.Program) || remote.ValidSubjectProgram(n.Program) {
 		return n.Executable == n.Program
 	}
 	return identity.ValidSubjectProgram(n.Program) &&

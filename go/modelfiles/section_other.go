@@ -39,8 +39,19 @@ func (*SpanRecords) FillAdmitted(_ context.Context, _ Extent, _ string, _ []stri
 	return Fill(context.Background(), Extent{}, "", release)
 }
 
+// FillAdmittedFed answers errors.ErrUnsupported.
+func (*SpanRecords) FillAdmittedFed(_ context.Context, _ Extent, _ string, _ []string, _ FedDecoder, release func()) (*Section, error) {
+	if release != nil {
+		release()
+	}
+	return nil, errors.ErrUnsupported
+}
+
 // Prove answers errors.ErrUnsupported.
 func (*Section) Prove(context.Context) error { return errors.ErrUnsupported }
+
+// Check answers errors.ErrUnsupported.
+func (*Section) Check(context.Context) error { return errors.ErrUnsupported }
 func (*Section) Hold() (func(), error)       { return nil, errors.ErrUnsupported }
 func (*Section) Proven() bool                { return false }
 func (*Section) Damaged() bool               { return false }

@@ -473,7 +473,7 @@ func (p *Packer) packOnIngest(ctx context.Context, f IngestFile) (r IngestResult
 	defer release()
 	go p.watch(ctx, cancel, lost)
 
-	data, unmap, err := mapPinned(f.Path)
+	data, pinned, unmap, err := mapPinned(f.Path)
 	if err != nil {
 		if fileBusy(err) {
 			return IngestResult{Outcome: IngestDeferred, Why: "another program holds the file open", Err: err}
@@ -481,11 +481,19 @@ func (p *Packer) packOnIngest(ctx context.Context, f IngestFile) (r IngestResult
 		return IngestResult{Outcome: IngestFailed, Why: "the file could not be read", Err: err}
 	}
 	defer unmap()
-	// The pinned handle refuses other writers until unmap: the identity read
-	// now is the identity of the bytes the pack reads.
-	identity, err := identityOf(f.Path)
+	// The pinned handle refuses other writers until unmap: the identity and
+	// binding read through it are those of the bytes the pack reads.
+	identity, err := fileIdentity(pinned)
 	if err != nil {
 		return IngestResult{Outcome: IngestFailed, Why: "the file could not be read", Err: err}
+	}
+	binding, err := modelfiles.FileBinding(pinned.Fd())
+	if err != nil {
+		// Fail open: a span record made now holds the bytes and names no
+		// file; the first load proves the bytes no fill reads behind it and
+		// adds the file then.
+		p.o.Logf("modelpack: %s has no binding; a span record made now names no file: %v", f.Path, err)
+		binding = ""
 	}
 	defer func() { r.plainIdentity = identity }()
 	expect := &modelfiles.SpanRecord{Digest: f.Digest, Length: int64(len(data))}
@@ -496,24 +504,24 @@ func (p *Packer) packOnIngest(ctx context.Context, f IngestFile) (r IngestResult
 		}
 		expect.Spans = rec.Spans
 	}
-	return p.mapped(ctx, f, data, expect)
+	return p.mapped(ctx, f, data, binding, expect)
 }
 
 // mapped decides and packs f from its mapped bytes data. A memory fault
 // reading them, a volume that went away, a sector that could not be read or
 // a file cut short, fails the pack (errSourceFault) and leaves the process
 // running.
-func (p *Packer) mapped(ctx context.Context, f IngestFile, data []byte, expect *modelfiles.SpanRecord) (r IngestResult) {
+func (p *Packer) mapped(ctx context.Context, f IngestFile, data []byte, binding string, expect *modelfiles.SpanRecord) (r IngestResult) {
 	defer debug.SetPanicOnFault(debug.SetPanicOnFault(true))
 	defer catchFault(func(err error) {
 		r = IngestResult{Outcome: IngestFailed, Why: "reading the file faulted", Err: err}
 	})
 	if f.PathReaders {
-		return p.plain(ctx, data, expect, "a path-reading app uses the model")
+		return p.plain(ctx, binding, data, expect, "a path-reading app uses the model")
 	}
 	format, tensors, err := ReadTensors(bytes.NewReader(data), int64(len(data)))
 	if errors.Is(err, ErrNotWeightFile) {
-		return p.plain(ctx, data, expect, "not a safetensors or GGUF file")
+		return p.plain(ctx, binding, data, expect, "not a safetensors or GGUF file")
 	}
 	if err != nil {
 		return IngestResult{Outcome: IngestFailed, Why: "the file's tensors could not be read", Err: err}
@@ -526,7 +534,7 @@ func (p *Packer) mapped(ctx context.Context, f IngestFile, data []byte, expect *
 		if !p.measureFailed(f.Digest) {
 			return IngestResult{Outcome: IngestDeferred, Why: "this machine's rates could not be measured", Err: err}
 		}
-		r := p.plain(ctx, data, expect, fmt.Sprintf("this machine's rates could not be measured in %d tries (%v)", p.policy.MeasureTries, err))
+		r := p.plain(ctx, binding, data, expect, fmt.Sprintf("this machine's rates could not be measured in %d tries (%v)", p.policy.MeasureTries, err))
 		if r.Outcome == IngestPlain {
 			p.measureDone(f.Digest)
 		}
@@ -534,13 +542,13 @@ func (p *Packer) mapped(ctx context.Context, f IngestFile, data []byte, expect *
 	}
 	p.measureDone(f.Digest)
 	if !encodesAny(rates, tensors) {
-		return p.plain(ctx, data, expect, "no tensor this machine encodes faster than its disk reads")
+		return p.plain(ctx, binding, data, expect, "no tensor this machine encodes faster than its disk reads")
 	}
 	if share := encodedShare(rates, tensors, int64(len(data))); share < p.policy.MinEncodedShare {
-		return p.plain(ctx, data, expect, fmt.Sprintf("tensors this machine encodes hold %.0f%% of the file, below the %.0f%% a pack needs",
+		return p.plain(ctx, binding, data, expect, fmt.Sprintf("tensors this machine encodes hold %.0f%% of the file, below the %.0f%% a pack needs",
 			share*100, p.policy.MinEncodedShare*100))
 	}
-	return p.pack(ctx, f, data, format, tensors, rates, expect)
+	return p.pack(ctx, f, data, binding, format, tensors, rates, expect)
 }
 
 // idle reads the power source and the disks of the volumes holding path
@@ -657,8 +665,10 @@ func encodedShare(rates Rates, tensors []Tensor, size int64) float64 {
 }
 
 // plain keeps the file plain and makes OA's span record of it when none
-// exists, from bytes this call hashes against the proven digest.
-func (p *Packer) plain(ctx context.Context, data []byte, expect *modelfiles.SpanRecord, reason string) IngestResult {
+// exists, from bytes this call hashes against the proven digest. The record
+// names binding, the file the ingest holds against writing, so its first
+// load is lent as a recorded one; "" names no file.
+func (p *Packer) plain(ctx context.Context, binding string, data []byte, expect *modelfiles.SpanRecord, reason string) IngestResult {
 	if ctx.Err() != nil {
 		return stopped(ctx, "the pack was stopped", ctx.Err())
 	}
@@ -676,7 +686,11 @@ func (p *Packer) plain(ctx context.Context, data []byte, expect *modelfiles.Span
 		return IngestResult{Outcome: IngestFailed, Why: "the file holds other bytes than its download proved",
 			Err: fmt.Errorf("%w: %s hashes to %s", modelfiles.ErrDigest, expect.Digest, whole)}
 	}
-	if err := p.o.Records.Put(modelfiles.SpanRecord{Digest: expect.Digest, Length: expect.Length, Spans: got}); err != nil {
+	rec := modelfiles.SpanRecord{Digest: expect.Digest, Length: expect.Length, Spans: got}
+	if binding != "" {
+		rec.Bindings = []string{binding}
+	}
+	if err := p.o.Records.Put(ctx, rec); err != nil {
 		return IngestResult{Outcome: IngestFailed, Why: "the span record could not be written", Err: err}
 	}
 	return IngestResult{Outcome: IngestPlain, Why: reason}
@@ -749,7 +763,7 @@ func (c ctxWriter) Write(b []byte) (int, error) {
 var afterPackWrite func(ctx context.Context)
 
 // pack writes f's package, renames it to its bytes digest and admits it.
-func (p *Packer) pack(ctx context.Context, f IngestFile, data []byte, format string, tensors []Tensor, rates Rates, expect *modelfiles.SpanRecord) IngestResult {
+func (p *Packer) pack(ctx context.Context, f IngestFile, data []byte, binding string, format string, tensors []Tensor, rates Rates, expect *modelfiles.SpanRecord) IngestResult {
 	if p.o.CheckSpace != nil {
 		// A package is at most the plain file's size and the archive's
 		// index; the floor is checked before any byte is written.
@@ -789,7 +803,7 @@ func (p *Packer) pack(ctx context.Context, f IngestFile, data []byte, format str
 	// whole decode of the package hashes to f.Digest (Admit).
 	archive, err := writeZip(ctx, out, []ArchiveSource{src}, rates, nil, keep)
 	if errors.Is(err, errNothingGained) {
-		return p.plain(ctx, data, expect, "no unit gains 3 percent")
+		return p.plain(ctx, binding, data, expect, "no unit gains 3 percent")
 	}
 	if err == nil {
 		err = out.Flush()

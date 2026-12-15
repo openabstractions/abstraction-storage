@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"golang.org/x/sys/windows"
 )
@@ -30,7 +32,32 @@ import (
 // the wrong form, a decoder's error and a cancelled ctx free the section.
 // release, when not nil, is called exactly once: when the section is freed,
 // or before FillAdmitted returns an error.
-func (r *SpanRecords) FillAdmitted(ctx context.Context, src Extent, digest string, spans []string, decode Decoder, release func()) (_ *Section, err error) {
+func (r *SpanRecords) FillAdmitted(ctx context.Context, src Extent, digest string, spans []string, decode Decoder, release func()) (*Section, error) {
+	return r.fillAdmitted(ctx, src, digest, spans, func(ctx context.Context, view []byte, spans []string, _ *SpanFeed) (func(int) func([]byte), error) {
+		return decode(ctx, view, spans)
+	}, false, release)
+}
+
+// FillAdmittedFed is FillAdmitted for a package never proven on this
+// computer: the section's check runs beside the fill. decode tells feed
+// each span whose bytes are final as it places them; every span is final
+// once the fill's pass over its blocks ends. Hash workers wait on the feed
+// and hash each span against spans, and one more hashes the whole object in
+// order against digest when r holds no record of it, all through a
+// read-only view of the section's own, with no read from disk. The fill
+// never waits for them. Check answers their outcome.
+func (r *SpanRecords) FillAdmittedFed(ctx context.Context, src Extent, digest string, spans []string, decode FedDecoder, release func()) (*Section, error) {
+	return r.fillAdmitted(ctx, src, digest, spans, decode, true, release)
+}
+
+// fedOutcome is what the hash workers of a fed fill found.
+type fedOutcome struct {
+	bad    int
+	digest string
+	err    error
+}
+
+func (r *SpanRecords) fillAdmitted(ctx context.Context, src Extent, digest string, spans []string, decode FedDecoder, fed bool, release func()) (_ *Section, err error) {
 	s := &Section{src: src, digest: digest, release: release}
 	defer func() {
 		if err != nil {
@@ -58,12 +85,48 @@ func (r *SpanRecords) FillAdmitted(ctx context.Context, src Extent, digest strin
 		return nil, err
 	}
 	object := view[:src.Length]
-	finish, err := decode(ctx, object, spans)
+	var feed *SpanFeed
+	var hold chan bool
+	if fed {
+		raddr, rerr := windows.MapViewOfFile(s.h, windows.FILE_MAP_READ, 0, 0, uintptr(src.Length))
+		if rerr != nil {
+			//unchecked: unmapping the fill's own writable view on the way out
+			windows.UnmapViewOfFile(addr)
+			return nil, fmt.Errorf("modelfiles: MapViewOfFile: %w", rerr)
+		}
+		feed = newSpanFeed(len(spans))
+		checkCtx, cancel := context.WithCancel(context.Background())
+		hold = make(chan bool, 1)
+		s.fedDone = make(chan struct{})
+		whole := !recorded
+		go func() {
+			bad, got, ferr := fedProof(checkCtx, viewBytes(raddr, src.Length), spans, whole, feed)
+			cancel()
+			//unchecked: unmapping the hash workers' own read-only view
+			windows.UnmapViewOfFile(raddr)
+			s.fed = fedOutcome{bad: bad, digest: got, err: ferr}
+			close(s.fedDone)
+			if <-hold {
+				s.endProof()
+			}
+		}()
+		defer func() {
+			if err != nil {
+				cancel()
+				hold <- false
+				<-s.fedDone
+			}
+		}()
+	}
+	finish, err := decode(ctx, object, spans, feed)
 	if err == nil {
 		err = ctx.Err()
 	}
 	if err == nil && finish != nil {
 		walkSpans(object, finish, false)
+	}
+	if err == nil {
+		feed.all()
 	}
 	err = errors.Join(err, windows.UnmapViewOfFile(addr))
 	if err != nil {
@@ -77,8 +140,72 @@ func (r *SpanRecords) FillAdmitted(ctx context.Context, src Extent, digest strin
 		s.records = r
 	}
 	s.unproven.Store(true)
+	if hold != nil {
+		// The hash workers hold the section as a proof does until they end.
+		s.mu.Lock()
+		s.active++
+		s.mu.Unlock()
+		hold <- true
+	}
 	return s, nil
 }
+
+// fedProof hashes each span of view against want as feed says it is final,
+// on several goroutines taking spans in order, and with whole set all of
+// view in order on one more, as spreadProof does.
+func fedProof(ctx context.Context, view []byte, want []string, whole bool, feed *SpanFeed) (bad int, digest string, err error) {
+	var badAt atomic.Int64
+	badAt.Store(-1)
+	wait := func(i int) bool {
+		select {
+		case <-feed.ready[i]:
+			return ctx.Err() == nil && badAt.Load() < 0
+		case <-ctx.Done():
+			return false
+		}
+	}
+	var wg sync.WaitGroup
+	if whole {
+		wg.Go(func() {
+			h := sha256.New()
+			for i := range want {
+				if !wait(i) {
+					return
+				}
+				h.Write(view[i*ChunkSize : min((i+1)*ChunkSize, len(view))])
+				if fedHashed != nil {
+					fedHashed(true, i)
+				}
+			}
+			digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		})
+	}
+	var next atomic.Int64
+	for range max(1, min(runtime.GOMAXPROCS(0)-1, len(want))) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(want); i = int(next.Add(1) - 1) {
+				if !wait(i) {
+					return
+				}
+				if sum(view[i*ChunkSize:min((i+1)*ChunkSize, len(view))]) != want[i] {
+					badAt.CompareAndSwap(-1, int64(i))
+				}
+				if fedHashed != nil {
+					fedHashed(false, i)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return -1, "", err
+	}
+	return int(badAt.Load()), digest, nil
+}
+
+// fedHashed, when a test sets it, hears each span a fed fill's hash workers
+// have hashed: by the whole-object hasher when whole is set.
+var fedHashed func(whole bool, span int)
 
 // Proven reports whether every span of the section's bytes has been hashed
 // against OA's record: at its fill, or by Prove after an admitted fill. A
@@ -104,6 +231,20 @@ func (s *Section) Damaged() bool {
 // ErrDamaged after that, and a freed one ErrReleased. Prove holds the
 // section as a loan does: a release due meanwhile runs when Prove ends.
 func (s *Section) Prove(ctx context.Context) error {
+	return s.prove(ctx, false)
+}
+
+// Check is Prove on the section's bytes in memory at the caller's
+// priority, with its work spread: the spans are hashed on several
+// goroutines, and a section filled with no record of its object is hashed
+// whole, in order, on one more at the same time. A package met for the
+// first time is checked this way as soon as its fill ends, while the loans
+// that read it wait for the outcome; nothing is read from disk again.
+func (s *Section) Check(ctx context.Context) error {
+	return s.prove(ctx, true)
+}
+
+func (s *Section) prove(ctx context.Context, spread bool) error {
 	s.proveMu.Lock()
 	defer s.proveMu.Unlock()
 	if !s.unproven.Load() {
@@ -136,23 +277,49 @@ func (s *Section) Prove(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: %s of %s; the section is damaged", ErrDigest, why, s.digest)
 	}
-	for i, want := range s.chunks {
-		if err := ctx.Err(); err != nil {
+	var got string
+	if s.fedDone != nil {
+		select {
+		case <-s.fedDone:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if s.fed.err != nil {
+			return s.fed.err
+		}
+		if s.fed.bad >= 0 {
+			return damaged(fmt.Sprintf("span %d differs from the admitted spans", s.fed.bad))
+		}
+		got = s.fed.digest
+	} else if spread {
+		bad, digest, err := spreadProof(ctx, view, s.chunks, s.records != nil)
+		if err != nil {
 			return err
 		}
-		span := view[int64(i)*ChunkSize : min(int64(i+1)*ChunkSize, s.src.Length)]
-		if sum(span) != want {
-			return damaged(fmt.Sprintf("span %d differs from the admitted spans", i))
+		if bad >= 0 {
+			return damaged(fmt.Sprintf("span %d differs from the admitted spans", bad))
 		}
-		if s.records != nil {
-			whole.Write(span)
+		got = digest
+	} else {
+		for i, want := range s.chunks {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			span := view[int64(i)*ChunkSize : min(int64(i+1)*ChunkSize, s.src.Length)]
+			if sum(span) != want {
+				return damaged(fmt.Sprintf("span %d differs from the admitted spans", i))
+			}
+			if s.records != nil {
+				whole.Write(span)
+			}
 		}
+		got = "sha256:" + hex.EncodeToString(whole.Sum(nil))
 	}
 	if s.records != nil {
-		if got := "sha256:" + hex.EncodeToString(whole.Sum(nil)); got != s.digest {
+		if got != s.digest {
 			return damaged("the bytes hash to " + got)
 		}
-		if err := s.records.Put(SpanRecord{Digest: s.digest, Length: s.src.Length, Spans: s.chunks}); err != nil {
+		if err := s.records.Put(ctx, SpanRecord{Digest: s.digest, Length: s.src.Length, Spans: s.chunks}); err != nil {
 			s.recordErr = fmt.Errorf("%w: %s: %v", ErrRecord, s.digest, err)
 			log.Printf("%v; the section is proven, and the next fill of this object hashes it whole again", s.recordErr)
 		}
@@ -193,4 +360,45 @@ func (s *Section) Hold() (func(), error) {
 	s.mu.Unlock()
 	var once sync.Once
 	return func() { once.Do(s.endProof) }, nil
+}
+
+// spreadProof hashes each ChunkSize span of view against want on several
+// goroutines and, with whole set, all of view in order on one more, at the
+// same time. bad is the index of a span other than want, -1 when every span
+// matches; digest is view's "sha256:" digest when whole is set and no span
+// differed.
+func spreadProof(ctx context.Context, view []byte, want []string, whole bool) (bad int, digest string, err error) {
+	var badAt atomic.Int64
+	badAt.Store(-1)
+	var wg sync.WaitGroup
+	if whole {
+		wg.Go(func() {
+			h := sha256.New()
+			for at := 0; at < len(view); at += ChunkSize {
+				if ctx.Err() != nil || badAt.Load() >= 0 {
+					return
+				}
+				h.Write(view[at:min(at+ChunkSize, len(view))])
+			}
+			digest = "sha256:" + hex.EncodeToString(h.Sum(nil))
+		})
+	}
+	var next atomic.Int64
+	for range max(1, min(runtime.GOMAXPROCS(0)-1, len(want))) {
+		wg.Go(func() {
+			for i := int(next.Add(1) - 1); i < len(want); i = int(next.Add(1) - 1) {
+				if ctx.Err() != nil || badAt.Load() >= 0 {
+					return
+				}
+				if sum(view[i*ChunkSize:min((i+1)*ChunkSize, len(view))]) != want[i] {
+					badAt.CompareAndSwap(-1, int64(i))
+				}
+			}
+		})
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return -1, "", err
+	}
+	return int(badAt.Load()), digest, nil
 }

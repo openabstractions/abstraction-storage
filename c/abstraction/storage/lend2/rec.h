@@ -235,7 +235,9 @@ struct abstraction_storage_lend2_loan {
 // is the read end of a pipe whose only write end the lender holds (STO-L11):
 // one cause byte, d for damaged bytes or r for a Return or a ledger end, then
 // end of file means the lender ended the loan; end of file alone means the
-// lender exited. The caller keeps ended and passes it to no other process.
+// lender exited. Before its cause, a loan with proven false carries one release
+// byte: p, proven or trusted by its bound record, or u, released unproven. The
+// caller keeps ended and passes it to no other process.
 struct abstraction_storage_lend2_lend_result {
     abstraction_storage_lend2_lend_outcome outcome;
     abstraction_storage_lend2_loan *loan;

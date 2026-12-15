@@ -34,7 +34,7 @@ func TestSpanRecordRoundTrip(t *testing.T) {
 	if _, ok := r.Lookup(rec.Digest); ok {
 		t.Fatal("a record before any was written")
 	}
-	if err := r.Put(rec); err != nil {
+	if err := r.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
 	got, ok := r.Lookup(rec.Digest)
@@ -88,7 +88,7 @@ func TestOpenRemovesPartlyWrittenRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := testRecord(10)
-	if err := r.Put(rec); err != nil {
+	if err := r.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
 	stale := filepath.Join(dir, tempPrefix+"12345")
@@ -134,11 +134,11 @@ func TestSpanRecordRefusals(t *testing.T) {
 		"no length":      {Digest: good.Digest, Spans: good.Spans},
 		"bad digest":     {Digest: "sha256:abc", Length: good.Length, Spans: good.Spans},
 	} {
-		if err := r.Put(bad); err == nil {
+		if err := r.Put(t.Context(), bad); err == nil {
 			t.Errorf("%s: Put accepted %+v", name, bad)
 		}
 	}
-	if err := r.Put(good); err != nil {
+	if err := r.Put(t.Context(), good); err != nil {
 		t.Fatal(err)
 	}
 	file := filepath.Join(dir, strings.TrimPrefix(good.Digest, "sha256:")+".json")

@@ -317,12 +317,19 @@ func (c *Catalogue) RecordName(path string) ([]string, error) {
 			continue
 		}
 		e, ok := c.Lookup(object)
-		if !ok || !slices.ContainsFunc(e.Representations, func(r Representation) bool {
-			return r.Kind == KindPlain && r.Identity == identity && r.Size == st.Size()
-		}) {
+		at := -1
+		if ok {
+			at = slices.IndexFunc(e.Representations, func(r Representation) bool {
+				return r.Kind == KindPlain && sameFileOf(r.Identity, identity) && r.Size == st.Size()
+			})
+		}
+		if at < 0 {
 			continue
 		}
-		rep := Representation{Kind: KindPlain, Digest: object, Size: st.Size(), Path: path, Identity: identity}
+		// Another name of a file is that file: it is as damaged as the
+		// name recorded first.
+		held := e.Representations[at]
+		rep := Representation{Kind: KindPlain, Digest: object, Size: st.Size(), Path: path, Identity: identity, Damaged: held.Damaged}
 		if err := c.record(object, e.Length, false, rep); err != nil {
 			failures = append(failures, err)
 			continue

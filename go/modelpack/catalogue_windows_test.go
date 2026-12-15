@@ -15,7 +15,7 @@ func (b *ingestBed) catalogueOf(t *testing.T, replace bool, readers func(string)
 	t.Helper()
 	policy := DefaultPackPolicy()
 	policy.ReplacePlain = replace
-	c, err := OpenCatalogue(CatalogueOptions{Dir: filepath.Join(filepath.Dir(b.dir), "catalogue"), Policy: &policy, PathReaders: readers,
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: filepath.Join(filepath.Dir(b.dir), "catalogue"), Policy: &policy, PathReaders: readers,
 		Logf: func(format string, args ...any) { b.logs.WriteString(strings.TrimSpace(format) + "\n") }})
 	if err != nil {
 		t.Fatal(err)
@@ -388,7 +388,7 @@ func TestCatalogueKeepsThePlainFileOfAnUnadmittedPackage(t *testing.T) {
 	b := newIngestBed(t)
 	policy := DefaultPackPolicy()
 	policy.ReplacePlain = true
-	c, err := OpenCatalogue(CatalogueOptions{Dir: filepath.Join(filepath.Dir(b.dir), "catalogue"), Policy: &policy,
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: filepath.Join(filepath.Dir(b.dir), "catalogue"), Policy: &policy,
 		PathReaders: noReaders, Admissions: b.adm, Logf: func(format string, args ...any) { b.logs.WriteString(format + "\n") }})
 	if err != nil {
 		t.Fatal(err)

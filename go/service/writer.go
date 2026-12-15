@@ -14,6 +14,7 @@ import (
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	contentdigest "github.com/openabstractions/abstraction-storage/go/digest"
 	"hash"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,13 +90,16 @@ func (s sharedReservations) Discard(ref storage.Ref) error {
 }
 
 type upload struct {
-	mu             sync.Mutex
-	file           *os.File
-	path           string
-	ref            storage.Ref
-	sum            hash.Hash
-	handle, key    string
-	digest, scope  string
+	mu            sync.Mutex
+	file          *os.File
+	path          string
+	ref           storage.Ref
+	sum           hash.Hash
+	handle, key   string
+	digest, scope string
+	// busyKey indexes the upload in w.digests: the digest, or for a sealed
+	// upload, which is its program's own, the scope and the digest.
+	busyKey        string
 	size, received int64
 	// written mirrors received for the write guard, which reads it under
 	// the writer mutex alone (STO-W14).
@@ -109,6 +113,8 @@ type upload struct {
 	// existing: the object was already stored at Begin; the upload stages in
 	// a possession file beside the writer's records and publishes nothing.
 	requireBytes, existing bool
+	// staged is the profile's own staging; file is then nil.
+	staged Staging
 }
 
 // discard releases the staged bytes and returns what failed. The caller has
@@ -117,6 +123,11 @@ func (u *upload) discard(store storage.Reserving) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.done = true
+	if u.staged != nil {
+		err := u.staged.Discard()
+		u.staged = nil
+		return err
+	}
 	if u.file == nil {
 		return nil
 	}
@@ -172,6 +183,9 @@ type requestRecord struct {
 	expires       time.Time
 	native        *nativeOwner
 	publishedFile string
+	// sealed: the upload stages sealed; until it holds a result its
+	// identity stays out of the saved records.
+	sealed bool
 }
 
 func (r *requestRecord) heldArchiveReceipt(request string) bool {
@@ -182,9 +196,12 @@ func (r *requestRecord) heldArchiveReceipt(request string) bool {
 var archiveStagedKey = nativeArchiveStagedKey
 
 type writers struct {
-	mu          sync.Mutex
-	store       reservingStore
-	policy      Policy
+	mu     sync.Mutex
+	store  reservingStore
+	policy Policy
+	// hooks, when set, decide and stage every writer call in place of
+	// policy, staging and room.
+	hooks       CallerHooks
 	limit       int64
 	uploads     map[string]*upload
 	digests     map[string]*upload
@@ -194,8 +211,12 @@ type writers struct {
 	saver       *recordSaver
 	closed      bool
 	fenced      bool
-	now         func() time.Time
-	expiry      *expiry
+	// line holds the Begins waiting for a place, oldest first; woken holds
+	// the waiters woken for a place they have not taken yet.
+	line   []*placeWaiter
+	woken  []*placeWaiter
+	now    func() time.Time
+	expiry *expiry
 	// onCommitted is called after a successful publish, outside the writer
 	// mutex. It is set before Serve and never changed afterwards.
 	onCommitted func(digest string, size int64)
@@ -208,6 +229,12 @@ type writers struct {
 	// declared-hold table is enabled.
 	guard *guard
 	holds func() map[ledgerWriter][]string
+	// staging is a profile's own staging (EnableStaging); nil stages every
+	// upload in the store.
+	staging StagingFor
+	// room frees a staging profile's own objects before a write is refused
+	// for want of disk space (EnableRoom); nil frees nothing.
+	room RoomMaker
 	// unreported holds staging cleanup failures from load until report is set.
 	unreported error
 }
@@ -239,15 +266,88 @@ func newWriters(store WritableStore, policy Policy, limit int64, records casapi.
 	return w, nil
 }
 
+// beginWaiting runs when a Begin starts to wait for a place; tests replace it.
+var beginWaiting = func() {}
+
+// placeWaiter is one Begin waiting in line for a place.
+type placeWaiter struct {
+	c    writeReceiver
+	wake chan struct{}
+}
+
+// placesLocked counts the live uploads and promised places in all and of
+// c's subject. The caller holds w.mu.
+func (w *writers) placesLocked(c writeReceiver) (all, own int) {
+	for _, u := range w.uploads {
+		all++
+		if ownsScope(c.ctx, c.scope, u.scope) {
+			own++
+		}
+	}
+	for _, waiter := range w.woken {
+		all++
+		if ownsScope(c.ctx, c.scope, waiter.c.scope) {
+			own++
+		}
+	}
+	return all, own
+}
+
+func placeFree(all, own int) bool { return all < MaxUploads && own < MaxUploadsPerScope }
+
+// freeLocked wakes the oldest waiters that now find a place, in arrival
+// order. The caller holds w.mu.
+func (w *writers) freeLocked() {
+	for i := 0; i < len(w.line); {
+		waiter := w.line[i]
+		if !placeFree(w.placesLocked(waiter.c)) {
+			i++
+			continue
+		}
+		w.line = append(w.line[:i], w.line[i+1:]...)
+		w.woken = append(w.woken, waiter)
+		close(waiter.wake)
+	}
+}
+
+// fenceLocked fences the writer after its records changed under it; the
+// waiting Begins wake to answer unavailable. The caller holds w.mu.
+func (w *writers) fenceLocked() {
+	w.fenced = true
+	w.wakeAllLocked()
+}
+
+// wakeAllLocked wakes every waiting Begin, for a writer that admits none
+// any more. The caller holds w.mu.
+func (w *writers) wakeAllLocked() {
+	for _, waiter := range w.line {
+		close(waiter.wake)
+	}
+	w.line = nil
+}
+
+// unpromiseLocked takes back a woken waiter's place and reports whether it
+// held one. The caller holds w.mu.
+func (w *writers) unpromiseLocked(waiter *placeWaiter) bool {
+	for i, o := range w.woken {
+		if o == waiter {
+			w.woken = append(w.woken[:i], w.woken[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
 // unlink removes an upload from the indexes. forget deletes its identity;
 // otherwise the identity remains unfinished. It reports whether persisted state
 // changed. The caller holds w.mu.
 func (w *writers) unlink(u *upload, forget bool) bool {
 	if w.uploads[u.handle] == u {
 		delete(w.uploads, u.handle)
+		w.freeLocked()
 	}
-	if w.digests[u.digest] == u {
-		delete(w.digests, u.digest)
+	if w.digests[u.busyKey] == u {
+		delete(w.digests, u.busyKey)
 	}
 	rec := w.records[u.key]
 	if rec == nil || rec.handle != u.handle {
@@ -304,6 +404,7 @@ func (w *writers) sweep() soonest {
 func (w *writers) close() {
 	w.mu.Lock()
 	w.closed = true
+	w.wakeAllLocked()
 	old := w.uploads
 	w.uploads, w.digests, w.records = map[string]*upload{}, map[string]*upload{}, map[string]*requestRecord{}
 	w.mu.Unlock()
@@ -329,6 +430,8 @@ type writeReceiver struct {
 	scope   string
 	peer    *identity.Peer
 	ctx     context.Context
+	// promised is the waiter whose place this Begin was woken for.
+	promised *placeWaiter
 }
 
 type archiveWrite struct {
@@ -343,10 +446,13 @@ func archiveWriteOf(ctx context.Context) *archiveWrite {
 	return admission
 }
 
-func (c writeReceiver) writePolicy(ctx context.Context, peer *identity.Peer, digest string) error {
+func (c writeReceiver) writePolicy(ctx context.Context, caller Caller, digest string) error {
 	admission := archiveWriteOf(ctx)
 	if admission == nil {
-		return c.writers.policy(ctx, peer, digest)
+		if c.writers.hooks.Write != nil {
+			return c.writers.hooks.Write(ctx, caller, digest)
+		}
+		return c.writers.policy(ctx, caller.Peer, digest)
 	}
 	call, ok := WriteCallFrom(ctx)
 	if !ok || digest != admission.digest || call.Size != admission.size {
@@ -358,7 +464,7 @@ func (c writeReceiver) writePolicy(ctx context.Context, peer *identity.Peer, dig
 // authorization decides one writer call; the policy reads call from its
 // context (STO-W11).
 func (c writeReceiver) authorization(digest string, call WriteCall) string {
-	return decide(WithWriteCall(c.ctx, call), c.scope, c.writePolicy, c.peer, digest)
+	return decideFor(WithWriteCall(c.ctx, call), c.scope, c.writePolicy, callerOf(c.ctx, c.peer), digest)
 }
 
 // beginAuthorization decides Begin. A policy answering ErrRequireBytes
@@ -371,7 +477,7 @@ func (c writeReceiver) beginAuthorization(digest string, size int64) (string, bo
 	if ctx.Err() != nil {
 		return "unavailable", false
 	}
-	err := c.writePolicy(ctx, c.peer, digest)
+	err := c.writePolicy(ctx, callerOf(c.ctx, c.peer), digest)
 	if errors.Is(err, ErrRequireBytes) && ctx.Err() == nil {
 		return "", true
 	}
@@ -380,6 +486,15 @@ func (c writeReceiver) beginAuthorization(digest string, size int64) (string, bo
 
 func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResult, error) {
 	w := c.writers
+	if c.promised != nil {
+		// A woken waiter that leaves without taking its place hands it on.
+		defer func() {
+			w.mu.Lock()
+			w.unpromiseLocked(c.promised)
+			w.freeLocked()
+			w.mu.Unlock()
+		}()
+	}
 	result := func(s api.BeginOutcome) (api.BeginResult, error) {
 		return api.BeginResult{Outcome: s, Limit: w.limit}, nil
 	}
@@ -470,24 +585,70 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 		// An unfinished identity from an expired upload or an earlier provider
 		// lifetime starts a new upload of the same content.
 	}
-	if w.digests[digest] != nil {
+	retainedScope := c.scope
+	if rec != nil {
+		retainedScope, _, _ = strings.Cut(key, "\x00")
+	}
+	sealed := requireBytes && (w.staging != nil || w.hooks.Staging != nil)
+	busyKey := digest
+	if sealed {
+		busyKey = retainedScope + "\x00" + digest
+	}
+	if w.digests[busyKey] != nil {
 		w.mu.Unlock()
 		return result(api.BeginOutcomeBusy)
 	}
-	perScope := 0
-	for _, u := range w.uploads {
-		if ownsScope(c.ctx, c.scope, u.scope) {
-			perScope++
+	promised := c.promised != nil && w.unpromiseLocked(c.promised)
+	if !placeFree(w.placesLocked(c)) || !promised && len(w.line) > 0 {
+		// The upload waits in line for a place, in arrival order, until
+		// the caller's context ends; then it answers exhausted as before.
+		waiter := &placeWaiter{c: c, wake: make(chan struct{})}
+		if promised {
+			w.line = append([]*placeWaiter{waiter}, w.line...)
+		} else {
+			w.line = append(w.line, waiter)
 		}
+		w.freeLocked()
+		w.mu.Unlock()
+		beginWaiting()
+		// Begin is a declared wait: the dispatch runs it without a place.
+		var waited error
+		select {
+		case <-waiter.wake:
+		case <-c.ctx.Done():
+			waited = c.ctx.Err()
+		}
+		woke := waited == nil
+		if woke {
+			c.promised = waiter
+			return c.Begin(request, digest, size)
+		}
+		w.mu.Lock()
+		for i, o := range w.line {
+			if o == waiter {
+				w.line = append(w.line[:i], w.line[i+1:]...)
+				break
+			}
+		}
+		if w.unpromiseLocked(waiter) {
+			w.freeLocked()
+		}
+		ended := w.closed || w.fenced
+		w.mu.Unlock()
+		if ended {
+			return unavailable, nil
+		}
+		return result(api.BeginOutcomeExhausted)
 	}
-	if len(w.uploads) >= MaxUploads || perScope >= MaxUploadsPerScope || rec == nil && len(w.records) >= MaxRequestRecords {
+	if rec == nil && len(w.records) >= MaxRequestRecords {
 		w.mu.Unlock()
 		return result(api.BeginOutcomeExhausted)
 	}
 	// The write guard refuses new bytes below the disk's floor and beyond
 	// the person's per-app budget (STO-W14, STO-W15).
 	// An archive restore keeps the floor and is no app's bytes.
-	if admission == nil && !c.admitBudgetLocked(budget, size) || !c.admitSpaceLocked(digest, size) {
+	if admission == nil && !c.admitBudgetLocked(budget, size) || !c.admitSpaceLocked(digest, size) &&
+		!(admission == nil && requireBytes && c.makeRoomLocked(key, rec, busyKey, digest, size)) {
 		w.mu.Unlock()
 		return result(api.BeginOutcomeExhausted)
 	}
@@ -496,15 +657,11 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 		w.mu.Unlock()
 		return unavailable, nil
 	}
-	retainedScope := c.scope
-	if rec != nil {
-		retainedScope, _, _ = strings.Cut(key, "\x00")
-	}
-	u := &upload{handle: hex.EncodeToString(nonce[:]), key: key, digest: digest, scope: retainedScope, size: size, requireBytes: requireBytes}
-	w.uploads[u.handle], w.digests[digest] = u, u
+	u := &upload{handle: hex.EncodeToString(nonce[:]), key: key, digest: digest, scope: retainedScope, busyKey: busyKey, size: size, requireBytes: requireBytes}
+	w.uploads[u.handle], w.digests[busyKey] = u, u
 	created := rec == nil
 	if created {
-		rec = &requestRecord{digest: digest, size: size}
+		rec = &requestRecord{digest: digest, size: size, sealed: sealed}
 		if binding := nativeBindingOf(c.ctx); binding != nil {
 			captured := binding.owner
 			rec.native = &captured
@@ -516,7 +673,8 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 	// The identity is durable before any provider lookup or staging effect.
 	if err := w.saveUnlocking(); err != nil {
 		delete(w.uploads, u.handle)
-		delete(w.digests, digest)
+		w.freeLocked()
+		delete(w.digests, busyKey)
 		if created {
 			delete(w.records, key)
 		} else {
@@ -527,6 +685,11 @@ func (c writeReceiver) Begin(request, digest string, size int64) (api.BeginResul
 	}
 	w.mu.Unlock()
 
+	if requireBytes && (w.staging != nil || w.hooks.Staging != nil) {
+		if staged := w.stagingFor(c.ctx, callerOf(c.ctx, c.peer), digest, size); staged != nil {
+			return c.beginStaged(u, staged)
+		}
+	}
 	outcome, file, path, ref := c.prepare(u)
 	w.mu.Lock()
 	if outcome == "present" {
@@ -681,7 +844,7 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 	w.expiry.note(IdleLifetime)
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.done || u.file == nil {
+	if u.done || u.file == nil && u.staged == nil {
 		return result(api.AppendOutcomeGap, 0)
 	}
 	if offset != u.received {
@@ -691,9 +854,16 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 		return result(api.AppendOutcomeTooLarge, u.received)
 	}
 	if c.ctx.Err() != nil {
+		w.failed(appendEnded(c.ctx, u.digest, offset, u.size, w.now()))
 		return result(api.AppendOutcomeUnavailable, 0)
 	}
-	n, e := u.file.WriteAt(data, offset)
+	var n int
+	var e error
+	if u.staged != nil {
+		n, e = u.staged.Write(data)
+	} else {
+		n, e = u.file.WriteAt(data, offset)
+	}
 	if e == nil && n == len(data) {
 		// A hash.Hash write does not fail. Checking it keeps the digest and the
 		// staged length in step with the same cleanup as a failed write.
@@ -702,13 +872,22 @@ func (c writeReceiver) Append(handle string, offset int64, data []byte) (api.App
 	if e != nil || n != len(data) {
 		// A failed write leaves staged length uncertain. Discard the bytes; the
 		// identity stays unfinished and a later Begin starts again.
-		cleanup := errors.Join(closeStaged(u.path, u.file.Close()), unstage(w.store, u.existing, u.path, u.ref))
-		u.file = nil
+		var cleanup error
+		if u.staged != nil {
+			cleanup = u.staged.Discard()
+			u.staged = nil
+		} else {
+			cleanup = errors.Join(closeStaged(u.path, u.file.Close()), unstage(w.store, u.existing, u.path, u.ref))
+			u.file = nil
+		}
 		u.done = true
 		w.mu.Lock()
 		w.unlink(u, false)
 		w.mu.Unlock()
-		w.failed(cleanup)
+		if e == nil {
+			e = io.ErrShortWrite
+		}
+		w.failed(errors.Join(fmt.Errorf("storage: append of %s at %d of %d unavailable: staged write: %w", u.digest, offset, u.size, e), cleanup))
 		return result(api.AppendOutcomeUnavailable, 0)
 	}
 	if missing := HeadBytes - len(u.head); missing > 0 {
@@ -737,7 +916,7 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 	w := c.writers
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.done || u.file == nil {
+	if u.done || u.file == nil && u.staged == nil {
 		return result(api.CommitOutcomeGap)
 	}
 	if u.received != u.size {
@@ -750,12 +929,20 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 	// a cut here would drop the whole staged upload.
 	c.ctx = context.WithoutCancel(c.ctx)
 	drop := func(outcome string, forget bool) (api.CommitResult, error) {
-		var closeErr error
-		if u.file != nil {
-			closeErr = closeStaged(u.path, u.file.Close())
-			u.file = nil
+		var cleanup error
+		if u.staged != nil || u.path == "" {
+			if u.staged != nil {
+				cleanup = u.staged.Discard()
+				u.staged = nil
+			}
+		} else {
+			var closeErr error
+			if u.file != nil {
+				closeErr = closeStaged(u.path, u.file.Close())
+				u.file = nil
+			}
+			cleanup = errors.Join(closeErr, unstage(w.store, u.existing, u.path, u.ref))
 		}
-		cleanup := errors.Join(closeErr, unstage(w.store, u.existing, u.path, u.ref))
 		u.done = true
 		w.mu.Lock()
 		var saveErr error
@@ -778,6 +965,9 @@ func (c writeReceiver) Commit(handle string) (api.CommitResult, error) {
 	}
 	if status := c.authorization(u.digest, WriteCall{Stage: WritePublish, Size: u.size, Head: append([]byte(nil), u.head...), Existing: existing}); status != "" {
 		return result(commitOutcome(status))
+	}
+	if u.staged != nil {
+		return c.commitStaged(u, drop)
 	}
 	if e := u.file.Sync(); e != nil {
 		return drop("unavailable", false)
@@ -879,4 +1069,15 @@ func (c writeReceiver) Abort(handle string) (api.AbortResult, error) {
 	w.mu.Unlock()
 	w.failed(errors.Join(saveErr, u.discard(w.store)))
 	return api.AbortResult{Outcome: api.AbortOutcomeAborted}, nil
+}
+
+// appendEnded names why an append's call ended before its bytes were
+// written: the cause the caller's context carries and how far its deadline
+// lay from the call.
+func appendEnded(ctx context.Context, digest string, offset, size int64, now time.Time) error {
+	limit := "no deadline"
+	if d, ok := ctx.Deadline(); ok {
+		limit = fmt.Sprintf("deadline %s ago", now.Sub(d).Round(time.Millisecond))
+	}
+	return fmt.Errorf("storage: append of %s at %d of %d unavailable: the call ended (%s): %w", digest, offset, size, limit, context.Cause(ctx))
 }

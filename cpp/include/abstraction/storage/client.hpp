@@ -34,6 +34,11 @@ public:
   if(!content_detail::resource(r)||offset<0||offset>r.size||max_bytes<1||max_bytes>65536)throw content::ServiceError("invalid_request","invalid read bounds");
   auto transport=make_transport();content::ContentReaderClient<ipc::FrameTransport> client(transport);auto result=client.read(r.handle,offset,max_bytes);content_detail::read(result,r,offset,max_bytes);return result;
  }
+ // Which of digests the store lacks, under the caller's read rights; opens nothing.
+ content::MissingResult missing(const std::vector<std::string>& digests)const{
+  if(digests.empty()||digests.size()>256||!std::all_of(digests.begin(),digests.end(),content_detail::digest))throw content::ServiceError("invalid_request","1 to 256 canonical SHA256 digests required");
+  auto transport=make_transport();content::ContentReaderClient<ipc::FrameTransport> client(transport);return client.missing(digests);
+ }
  content::CloseResult close(const content::Resource& r)const{
   if(!content_detail::resource(r))throw content::ServiceError("invalid_request","invalid resource");
   auto transport=make_transport();content::ContentReaderClient<ipc::FrameTransport> client(transport);return client.close(r.handle);
@@ -86,6 +91,21 @@ namespace writer_detail {
 inline constexpr std::int64_t kMaxAppend=content::kMaxAppendBytes;
 inline bool request(const std::string& r){return r.size()>=16&&r.size()<=128&&std::all_of(r.begin(),r.end(),[](unsigned char c){return(c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='_'||c=='-';});}
 inline bool upload(const content::Upload& u){return !u.handle.empty()&&u.handle.size()<=128&&content_detail::digest(u.digest)&&u.size>=0&&u.received>=0&&u.received<=u.size;}
+
+// append_all appends bytes [u.received, size): read(offset, n, part) fills
+// each append. An append that does not move the offset forward ends the
+// upload with WriteOutcome "unavailable": the store may move on when tried again.
+template<class Append,class Read> void append_all(const content::Upload& u,std::int64_t size,Append&& append,Read&& read){
+ std::vector<std::uint8_t> part;
+ for(std::int64_t offset=u.received;offset<size;){
+  const auto n=std::min(kMaxAppend,size-offset);
+  read(offset,n,part);
+  const content::AppendResult appended=append(u,offset,part);
+  if(appended.outcome!="accepted"&&appended.outcome!="out_of_order")throw WriteOutcome("append",std::string(wire_name(appended.outcome)));
+  if(appended.received<=offset)throw WriteOutcome("append","unavailable");
+  offset=appended.received;
+ }
+}
 }
 // Writer stages bounded uploads. Retain the request identity before begin; a
 // retry with the same identity resumes the live upload or returns its result.
@@ -112,8 +132,10 @@ public:
   const auto n=static_cast<std::int64_t>(data.size());
   if(!writer_detail::upload(u)||offset<0||n<1||n>writer_detail::kMaxAppend)throw content::ServiceError("invalid_request","invalid append bounds");
   auto transport=make_transport();content::ContentWriterClient<ipc::FrameTransport> client(transport);auto r=client.append(u.handle,offset,data);
+  // An accepted append that did not move past its bytes made no progress: unavailable, a later try may work.
+  if(r.outcome=="accepted"&&r.received!=offset+n){content::AppendResult none;none.outcome=content::AppendOutcome::Unavailable;none.received=0;return none;}
   const bool counted=r.outcome=="out_of_order"||r.outcome=="too_large";
-  if((r.outcome=="accepted"&&(r.received!=offset+n||r.received>u.size))||(counted&&(r.received<0||r.received>u.size))||(r.outcome!="accepted"&&!counted&&r.received!=0))throw content::ServiceError("invalid_storage","inconsistent append result");
+  if((r.outcome=="accepted"&&r.received>u.size)||(counted&&(r.received<0||r.received>u.size))||(r.outcome!="accepted"&&!counted&&r.received!=0))throw content::ServiceError("invalid_storage","inconsistent append result");
   return r;
  }
  content::CommitResult commit(const content::Upload& u)const{
@@ -128,17 +150,26 @@ public:
  }
  // Uploads bytes and commits them; it never aborts. Service refusals throw WriteOutcome.
  content::Stored write(const std::string& request,const std::string& digest,const std::vector<std::uint8_t>& bytes)const{
-  const auto size=static_cast<std::int64_t>(bytes.size());auto begun=begin(request,digest,size);
+  return write_from(request,digest,static_cast<std::int64_t>(bytes.size()),
+   [&bytes](std::int64_t offset,std::int64_t n,std::vector<std::uint8_t>& part){part.assign(bytes.begin()+offset,bytes.begin()+offset+n);});
+ }
+ // write for size bytes that read(offset, n, part) fills one append at a
+ // time, so the caller keeps no second whole copy. A started upload that
+// fails is aborted before the failure is thrown.
+ template<class Read> content::Stored write_from(const std::string& request,const std::string& digest,std::int64_t size,Read&& read)const{
+  auto begun=begin(request,digest,size);
   if(begun.outcome=="committed"||begun.outcome=="present")return *begun.stored;
   if(begun.outcome!="started")throw WriteOutcome("begin",std::string(wire_name(begun.outcome)));
   const auto u=*begun.upload;
-  for(std::int64_t offset=u.received;offset<size;){
-   const auto n=std::min(writer_detail::kMaxAppend,size-offset);
-   std::vector<std::uint8_t> part(bytes.begin()+offset,bytes.begin()+offset+n);auto appended=append(u,offset,part);
-   if(appended.outcome!="accepted"&&appended.outcome!="out_of_order")throw WriteOutcome("append",std::string(wire_name(appended.outcome)));
-   offset=appended.received;
+  // A started upload that fails is aborted, so its staged place is freed now
+  // and not held until retention; the failure is answered as it was.
+  try{
+   writer_detail::append_all(u,size,[this](const content::Upload& up,std::int64_t offset,const std::vector<std::uint8_t>& part){return append(up,offset,part);},read);
+   auto committed=commit(u);if(committed.outcome!="committed")throw WriteOutcome("commit",std::string(wire_name(committed.outcome)));return *committed.stored;
+  }catch(...){
+   try{(void)abort(u);}catch(...){}
+   throw;
   }
-  auto committed=commit(u);if(committed.outcome!="committed")throw WriteOutcome("commit",std::string(wire_name(committed.outcome)));return *committed.stored;
  }
 private:
  ipc::FrameTransport make_transport()const{return (deadline_?ipc::FrameTransport(endpoint_,*deadline_,ipc::kDefaultMaxFrame):ipc::FrameTransport(endpoint_,ipc::kNoCallLimit,ipc::kDefaultMaxFrame)).with_cancellation(cancellation_).with_server_expectation(server_);}

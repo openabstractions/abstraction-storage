@@ -188,7 +188,7 @@ func TestRestorePlainNeedsRoom(t *testing.T) {
 	data := bf16Model()
 	l := b.loader(t, mainsIdleConditions{})
 	f, _ := removeSettled(t, b, l, data)
-	full, err := OpenLoader(b.root, LoaderOptions{Name: "full", Conditions: mainsIdleConditions{}, Logf: b.logs.logf,
+	full, err := OpenLoader(b.root, LoaderOptions{Context: t.Context(), Name: "full", Conditions: mainsIdleConditions{}, Logf: b.logs.logf,
 		CheckSpace: func(string, int64) error { return errors.New("the volume is full") }})
 	if err != nil {
 		t.Fatal(err)

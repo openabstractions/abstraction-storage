@@ -71,6 +71,12 @@ func (s *recordSaver) wait(store casapi.Store, path string, seq uint64) error {
 			continue
 		}
 		data, upto, base := s.next, s.nextSeq, s.base
+		// A state equal to the file on disk needs no write.
+		if base.Data != nil && bytes.Equal(data, base.Data) {
+			s.done = upto
+			s.cond.Broadcast()
+			continue
+		}
 		s.writing = data
 		s.mu.Unlock()
 		err := store.Write(path, base, data)

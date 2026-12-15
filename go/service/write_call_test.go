@@ -60,7 +60,7 @@ func TestWriterRequiringBytesAnswersNoPresent(t *testing.T) {
 	t.Cleanup(w.close)
 	added := 0
 	w.onCommitted = func(string, int64) { added++ }
-	c := writeReceiver{w, "second-program", nil, context.Background()}
+	c := writeReceiver{writers: w, scope: "second-program", ctx: context.Background()}
 	absent := named([]byte("never stored"))
 	for _, d := range []string{digest, absent} {
 		if begun, _ := c.Begin(strings.Repeat("o", 20)+d[7:17], d, int64(len(stored))); begun.Outcome.String() != "started" {
@@ -136,7 +136,7 @@ func TestWriterPolicySeesEachStageAndTheVerifiedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.close)
-	c := writeReceiver{w, "account-program", nil, context.Background()}
+	c := writeReceiver{writers: w, scope: "account-program", ctx: context.Background()}
 	body := bytes.Repeat([]byte("0123456789"), 100) // 1000 bytes, two appends
 	digest := named(body)
 

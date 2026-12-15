@@ -268,8 +268,12 @@ class Writer:
                 and isinstance(data, bytes) and 1 <= len(data) <= MAX_APPEND_BYTES,
                 "invalid append bounds")
         result = self._client.append(value.handle, offset, data)
+        if result.outcome == "accepted" and result.received != offset + len(data):
+            # The store accepted the bytes without moving past them: it made
+            # no progress, and a later try may work.
+            raise OutcomeError("unavailable")
         if result.outcome == "accepted":
-            ok = result.received == offset + len(data) and result.received <= value.size
+            ok = result.received <= value.size
         elif result.outcome in ("out_of_order", "too_large"):
             ok = 0 <= result.received <= value.size
         else:
@@ -319,6 +323,9 @@ class Writer:
             appended = self.append(value, offset, chunk_at(offset, min(MAX_APPEND_BYTES, size - offset)))
             if appended.outcome not in ("accepted", "out_of_order"):
                 raise OutcomeError(appended.outcome)
+            if appended.received <= offset:
+                # out_of_order naming the offset just sent or an earlier one: no progress.
+                raise OutcomeError("unavailable")
             offset = appended.received
         committed = self.commit(value)
         if committed.outcome != "committed":

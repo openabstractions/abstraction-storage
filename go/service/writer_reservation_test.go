@@ -25,7 +25,7 @@ func (k writerCase) otherWriter(t *testing.T) writeReceiver {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.close)
-	return writeReceiver{w, "account-other", nil, context.Background()}
+	return writeReceiver{writers: w, scope: "account-other", ctx: context.Background()}
 }
 
 func (k writerCase) requireCommitted(t *testing.T, digest string, body []byte) {
@@ -158,7 +158,7 @@ func placeOnlyWriter(t *testing.T, composed bool) {
 			t.Fatal(err)
 		}
 		t.Cleanup(w.close)
-		return writeReceiver{w, "account-program", nil, context.Background()}
+		return writeReceiver{writers: w, scope: "account-program", ctx: context.Background()}
 	}
 	c := open()
 	body := []byte("bytes through a provider that only places")

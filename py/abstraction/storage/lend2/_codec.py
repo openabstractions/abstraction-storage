@@ -76,6 +76,24 @@ def _esc(out, s):
     out += b'"'
 
 
+def _strmap(out, m, depth):
+    keys = sorted(m, key=lambda k: k.encode("utf-8"))
+    if not keys:
+        out += b"{}"
+        return
+    out += b"{\n"
+    for i, k in enumerate(keys):
+        _pad(out, depth + 1)
+        _esc(out, k)
+        out += b": "
+        _esc(out, m[k])
+        if i + 1 < len(keys):
+            out += b","
+        out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_list(out, v, depth, enc):
     if not v:
         out += b"[]"
@@ -195,6 +213,48 @@ class ServiceErrorCode(_StrEnum):
     IDENTITY_REQUIRED = "identity_required"
 
 
+class EndpointServiceReadiness(_StrEnum):
+    READY = "ready"
+    NOT_READY = "not_ready"
+    UNKNOWN = "unknown"
+
+
+class EndpointRefusalSource(_StrEnum):
+    RIGHTS = "rights"
+    CREDENTIALS = "credentials"
+    LICENSE = "license"
+    TERMS = "terms"
+    IDENTITY = "identity"
+    OS = "os"
+
+
+class EndpointRefusalDecision(_StrEnum):
+    DENIED = "denied"
+    NOT_GRANTED = "not_granted"
+    PERSON_ONLY = "person_only"
+
+
+class EndpointRefusalAsk(_StrEnum):
+    AVAILABLE = "available"
+    NONE = "none"
+
+
+class EndpointProducerCheckState(_StrEnum):
+    CURRENT = "current"
+    REPAIRED = "repaired"
+    STALE = "stale"
+    REFUSED = "refused"
+    UNVERIFIED = "unverified"
+
+
+class EndpointDescriptionOutcome(_StrEnum):
+    DESCRIBED = "described"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+    INVALID = "invalid"
+    UNSUPPORTED = "unsupported"
+
+
 LENDING_ERROR_CODES = ["caller_unavailable", "identity_required"]
 
 
@@ -270,8 +330,9 @@ class LendResult:
     with loan, is the read end of a pipe whose only write end the lender holds
     (STO-L11): one cause byte, d for damaged bytes or r for a Return or a ledger
     end, then end of file means the lender ended the loan; end of file alone
-    means the lender exited. The caller keeps ended and passes it to no other
-    process."""
+    means the lender exited. Before its cause, a loan with proven false carries
+    one release byte: p, proven or trusted by its bound record, or u, released
+    unproven. The caller keeps ended and passes it to no other process."""
 
     outcome: LendOutcome | None = None
     loan: Loan | None = None
@@ -306,6 +367,91 @@ class LoanPage:
 
 
 @dataclasses.dataclass(kw_only=True)
+class EndpointRefusalDetail:
+    """The one refusal record every OA service carries beside a refusing outcome
+    (RIGHTS-E3; conventions CONV-E4). source names the authority that refused:
+    rights, credentials, license, terms, identity or os. decision is denied for
+    an explicit refusal, not_granted where no rule permits, and person_only
+    where only the person may answer the question. ask says whether asking can
+    change the answer: available, or none. action is the exact registered
+    <owner>/<name>; question the pending question's id; credential the
+    credential's name; retry_after_ms the earliest useful retry in milliseconds,
+    omitted when zero. Stop asking is denied with ask none. Current carriers
+    include config@2, messages@1, registry@3, endpoint@2, chat@3 and models@1,
+    declared in config.thrift, messages.thrift, registration.thrift,
+    inference.thrift and models.thrift. Other services adopt it in their
+    scheduled versions."""
+
+    source: EndpointRefusalSource | str = ""
+    decision: EndpointRefusalDecision | None = None
+    ask: EndpointRefusalAsk | None = None
+    action: str = ""
+    question: str = ""
+    credential: str = ""
+    retry_after_ms: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class EndpointProducerCheck:
+    """Producer assertion validated by the runtime. Kind is the governed open
+    build-time vocabulary <owner>/<name>, not a display string or an authority
+    claim. copy identifies one copy within the kind. reason follows D87
+    domain:word:detail as open display text. checked is the producer's claimed
+    check time. Custom/unknown copies are unverified; readiness remains
+    independent. No runtime kind-registration method is introduced."""
+
+    kind: str = ""
+    copy: str = ""
+    state: EndpointProducerCheckState | None = None
+    reason: str = ""
+    checked: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class EndpointServiceState:
+    """endpoint@2 service observation. definition_hash is sha256: plus64 lowercase
+    hex over this service version's canonical wire form (CONV-V2), verified by
+    the definition-hash owner. reason retains readiness errors and is empty when
+    ready. capabilities remain display-only. Program-level producer checks
+    belong to EndpointDescription and are independent of service readiness."""
+
+    service: str = ""
+    readiness: EndpointServiceReadiness | None = None
+    reason: str = ""
+    guarantees: list[str] = dataclasses.field(default_factory=list)
+    capabilities: dict[str, str] = dataclasses.field(default_factory=dict)
+    definition_hash: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class EndpointDescription:
+    """Complete endpoint@2 description with each advertised service's definition
+    hash and one program-level producer-check list. Checks are independent of
+    service readiness; absence means unobserved, never verified.
+    Forbidden/unavailable authority refusals carry the single Rights-owned
+    EndpointRefusalDetail; other outcomes omit it. Unsupported carries the
+    existing bounded reason with D87 unsupported:not_implemented words; no
+    closed staged-reason vocabulary is frozen. Non-described replies disclose no
+    program/version/services/checks. Endpoint@1 and its closed
+    EndpointDescription/EndpointServiceState remain unchanged. The compact value
+    ceiling excluding insignificant JSON whitespace is IPC-F1; an oversized
+    whole reply is unavailable/bound:reply_bytes without truncation."""
+
+    outcome: EndpointDescriptionOutcome | None = None
+    program: str = ""
+    version: str = ""
+    services: list[EndpointServiceState] = dataclasses.field(default_factory=list)
+    refusal: EndpointRefusalDetail | None = None
+    reason: str = ""
+    checks: list[EndpointProducerCheck] = dataclasses.field(default_factory=list)
+
+
+@dataclasses.dataclass(kw_only=True)
+class EndpointDescriptionResult:
+    value: EndpointDescription = dataclasses.field(default_factory=EndpointDescription)
+
+
+@dataclasses.dataclass(kw_only=True)
 class _LendingLendArguments:
     store: str = ""
     object: str = ""
@@ -313,6 +459,7 @@ class _LendingLendArguments:
     accepts: list[Delivery] = dataclasses.field(default_factory=list)
     devices: list[DeviceHandle] = dataclasses.field(default_factory=list)
     resource_lease: str = ""
+    give_up_after: bool | None = None
 
 
 @dataclasses.dataclass(kw_only=True)
@@ -665,7 +812,294 @@ def _write_loan_page(out, v, depth):
     out += b"}"
 
 
+def _write_endpoint_refusal_detail(out, v, depth):
+    if isinstance(v.action, str):
+        _size = len(v.action.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 128): raise Refusal("bad_value", 0)
+    if isinstance(v.question, str):
+        _size = len(v.question.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 128): raise Refusal("bad_value", 0)
+    if isinstance(v.credential, str):
+        _size = len(v.credential.encode("utf-8", "surrogatepass"))
+        if _size != 0 and (_size < 1 or _size > 64): raise Refusal("bad_value", 0)
+    if type(v.retry_after_ms) is not int: raise Refusal("wrong_type", 0)
+    if v.retry_after_ms < 0 or v.retry_after_ms > 86400000: raise Refusal("bad_value", 0)
+    if not isinstance(v.source, str):
+        raise Refusal("wrong_type", 0)
+    _closed_enum(EndpointRefusalDecision, v.decision)
+    _closed_enum(EndpointRefusalAsk, v.ask)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "source")
+    out += b": "
+    _esc(out, v.source)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "decision")
+    out += b": "
+    _esc(out, v.decision)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "ask")
+    out += b": "
+    _esc(out, v.ask)
+    if v.action:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "action")
+        out += b": "
+        _esc(out, v.action)
+    if v.question:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "question")
+        out += b": "
+        _esc(out, v.question)
+    if v.credential:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "credential")
+        out += b": "
+        _esc(out, v.credential)
+    if v.retry_after_ms != 0:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "retry_after_ms")
+        out += b": "
+        _num(out, v.retry_after_ms)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_endpoint_producer_check(out, v, depth):
+    if isinstance(v.kind, str):
+        _size = len(v.kind.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.kind, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.kind): raise Refusal("bad_value", 0)
+    if isinstance(v.copy, str):
+        _size = len(v.copy.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.copy, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.copy): raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str):
+        _size = len(v.reason.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise Refusal("bad_value", 0)
+    _closed_enum(EndpointProducerCheckState, v.state)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "kind")
+    out += b": "
+    _esc(out, v.kind)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "copy")
+    out += b": "
+    _esc(out, v.copy)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "state")
+    out += b": "
+    _esc(out, v.state)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "reason")
+    out += b": "
+    _esc(out, v.reason)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "checked")
+    out += b": "
+    _esc(out, _write_timestamp(v.checked))
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_endpoint_service_state(out, v, depth):
+    if isinstance(v.service, str):
+        _size = len(v.service.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.service, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.service): raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str):
+        _size = len(v.reason.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise Refusal("bad_value", 0)
+    if isinstance(v.guarantees, list):
+        _size = len(v.guarantees)
+        if _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.guarantees, list):
+        for oa_element in v.guarantees:
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 128: raise Refusal("bad_value", 0)
+    if isinstance(v.guarantees, list):
+        for oa_element in v.guarantees:
+            if isinstance(oa_element, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise Refusal("bad_value", 0)
+    if isinstance(v.capabilities, dict):
+        _size = len(v.capabilities)
+        if _size > 32: raise Refusal("bad_value", 0)
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities:
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size < 1 or _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities:
+            if isinstance(oa_element, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise Refusal("bad_value", 0)
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities.values():
+            if isinstance(oa_element, str):
+                _size = len(oa_element.encode("utf-8", "surrogatepass"))
+                if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.definition_hash, str):
+        _size = len(v.definition_hash.encode("utf-8", "surrogatepass"))
+        if _size < 71 or _size > 71: raise Refusal("bad_value", 0)
+    if isinstance(v.definition_hash, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.definition_hash): raise Refusal("bad_value", 0)
+    _closed_enum(EndpointServiceReadiness, v.readiness)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "service")
+    out += b": "
+    _esc(out, v.service)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "readiness")
+    out += b": "
+    _esc(out, v.readiness)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "reason")
+    out += b": "
+    _esc(out, v.reason)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "guarantees")
+    out += b": "
+    _strs(out, v.guarantees, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "capabilities")
+    out += b": "
+    _strmap(out, v.capabilities, depth + 1)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "definition_hash")
+    out += b": "
+    _esc(out, v.definition_hash)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_endpoint_description(out, v, depth):
+    encoded_counter = _CompactEncodedCounter(len(out))
+    if isinstance(v.program, str):
+        _size = len(v.program.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.version, str):
+        _size = len(v.version.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.services, list):
+        _size = len(v.services)
+        if _size > 64: raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str):
+        _size = len(v.reason.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.reason, str) and any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise Refusal("bad_value", 0)
+    if isinstance(v.checks, list):
+        _size = len(v.checks)
+        if _size > 64: raise Refusal("bad_value", 0)
+    _closed_enum(EndpointDescriptionOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    encoded_counter.check(out, 1048576)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "program")
+    out += b": "
+    _esc(out, v.program)
+    encoded_counter.check(out, 1048576)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "version")
+    out += b": "
+    _esc(out, v.version)
+    encoded_counter.check(out, 1048576)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "services")
+    out += b": "
+    _write_list(out, v.services, depth + 1, _write_endpoint_service_state)
+    encoded_counter.check(out, 1048576)
+    if v.refusal is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "refusal")
+        out += b": "
+        _write_endpoint_refusal_detail(out, v.refusal, depth + 1)
+    encoded_counter.check(out, 1048576)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "reason")
+    out += b": "
+    _esc(out, v.reason)
+    encoded_counter.check(out, 1048576)
+    if v.checks:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "checks")
+        out += b": "
+        _write_list(out, v.checks, depth + 1, _write_endpoint_producer_check)
+    encoded_counter.check(out, 1048576)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+    encoded_counter.check(out, 1048576)
+
+
+def _write_endpoint_description_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_endpoint_description(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_lending_lend_arguments(out, v, depth):
+    if v.give_up_after is not None and type(v.give_up_after) is not bool: raise Refusal("wrong_type", 0)
     if isinstance(v.store, str):
         _size = len(v.store.encode("utf-8", "surrogatepass"))
         if _size > 128: raise Refusal("bad_value", 0)
@@ -728,6 +1162,13 @@ def _write_oa_lending_lend_arguments(out, v, depth):
     _esc(out, "resource_lease")
     out += b": "
     _esc(out, v.resource_lease)
+    if v.give_up_after is not None:
+        out += b","
+        out += b"\n"
+        _pad(out, depth + 1)
+        _esc(out, "give_up_after")
+        out += b": "
+        out += b"true" if v.give_up_after else b"false"
     out += b"\n"
     _pad(out, depth)
     out += b"}"
@@ -925,13 +1366,15 @@ class Refusal(ValueError):
 
 
 class _Reader:
-    __slots__ = ("buf", "pos", "depth", "limit")
+    __slots__ = ("buf", "pos", "depth", "proven", "proven_end", "limit")
 
     def __init__(self, buf):
         self.buf = buf
         self.pos = 0
         self.depth = 0
         self.limit = _DEPTH_LIMIT
+        self.proven = 0
+        self.proven_end = 0
 
     def refuse(self, word):
         return Refusal(word, self.pos)
@@ -1213,6 +1656,37 @@ class _Reader:
         self.pos += 1
         self.depth -= 1
 
+    def str_map(self):
+        if self.at() != _LBRACE:
+            raise self.refuse("wrong_type")
+        self.enter()
+        self.pos += 1
+        out = {}
+        self.ws()
+        if self.at() != _RBRACE:
+            while True:
+                self.ws()
+                if self.at() != _QUOTE:
+                    raise self.refuse("malformed")
+                k = self.string()
+                if k in out:
+                    raise self.refuse("duplicate_key")
+                self.ws()
+                if self.at() != _COLON:
+                    raise self.refuse("malformed")
+                self.pos += 1
+                self.ws()
+                out[k] = self.string()
+                self.ws()
+                if self.at() != _COMMA:
+                    break
+                self.pos += 1
+        if self.at() != _RBRACE:
+            raise self.refuse("malformed")
+        self.pos += 1
+        self.depth -= 1
+        return out
+
 
 def _read_list(r, elem):
     if r.at() != _LBRACK:
@@ -1234,6 +1708,150 @@ def _read_list(r, elem):
     r.pos += 1
     r.depth -= 1
     return out
+
+
+def _digits(s, i, n):
+    return len(s) >= i + n and all("0" <= s[i + k] <= "9" for k in range(n))
+
+
+def _date_part(s):
+    return (len(s) >= 19 and _digits(s, 0, 4) and s[4] == "-" and _digits(s, 5, 2)
+            and s[7] == "-" and _digits(s, 8, 2) and _digits(s, 11, 2) and s[13] == ":"
+            and _digits(s, 14, 2) and s[16] == ":" and _digits(s, 17, 2))
+
+
+def _lexical_timestamp(s):
+    """[DEF-G1] rfc3339-wide: what a reader accepts. Any fraction of one to nine
+    digits or none, either case of the separators, and a numeric offset."""
+    if not _date_part(s) or s[10] not in "Tt":
+        return False
+    i = 19
+    if i < len(s) and s[i] == ".":
+        i += 1
+        start = i
+        while i < len(s) and "0" <= s[i] <= "9":
+            i += 1
+        if not 1 <= i - start <= 9:
+            return False
+    if i >= len(s):
+        return False
+    if s[i] in "Zz":
+        return i + 1 == len(s)
+    if s[i] not in "+-":
+        return False
+    return len(s) == i + 6 and _digits(s, i + 1, 2) and s[i + 3] == ":" and _digits(s, i + 4, 2)
+
+
+def _micros_timestamp(s):
+    """[DEF-G2] rfc3339-micros: what a writer emits. Exactly six fractional
+    digits, upper-case separators, UTC."""
+    return len(s) == 27 and _normalized_timestamp(s) == s
+
+
+def _read_timestamp(r):
+    at = r.pos
+    s = r.string()
+    if not _wide_timestamp(s):
+        r.pos = at
+        raise r.refuse("bad_timestamp")
+    return s
+
+def _timestamp_days(y, m):
+    if m == 2:
+        return 29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28
+    return 30 if m in (4, 6, 9, 11) else 31
+
+
+def _normalized_timestamp(s):
+    if not _lexical_timestamp(s):
+        return ""
+    y, m, d = int(s[:4]), int(s[5:7]), int(s[8:10])
+    h, minute, sec = int(s[11:13]), int(s[14:16]), int(s[17:19])
+    if not 1 <= m <= 12 or not 1 <= d <= _timestamp_days(y, m) or h > 23 or minute > 59 or sec > 59:
+        return ""
+    i, fraction = 19, ""
+    if s[i] == ".":
+        i += 1
+        start = i
+        while "0" <= s[i] <= "9":
+            i += 1
+        fraction = s[start:i]
+    total = h * 60 + minute
+    if s[i] in "+-":
+        oh, om = int(s[i+1:i+3]), int(s[i+4:i+6])
+        if oh > 23 or om > 59:
+            return ""
+        offset = oh * 60 + om
+        total += -offset if s[i] == "+" else offset
+    if total < 0:
+        total += 1440
+        d -= 1
+    elif total >= 1440:
+        total -= 1440
+        d += 1
+    if d == 0:
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+        d = _timestamp_days(y, m)
+    if d > _timestamp_days(y, m):
+        d, m = 1, m + 1
+        if m == 13:
+            y, m = y + 1, 1
+    if not 0 <= y <= 9999:
+        return ""
+    return "%04d-%02d-%02dT%02d:%02d:%02d.%sZ" % (y, m, d, total // 60, total % 60, sec, (fraction + "000000")[:6])
+
+
+def _wide_timestamp(s):
+    return bool(_normalized_timestamp(s))
+
+
+def _write_timestamp(s):
+    result = _normalized_timestamp(s)
+    if not result:
+        raise Refusal("bad_timestamp", 0)
+    return result
+
+class _CompactEncodedCounter:
+    __slots__ = ('start', 'pos', 'count', 'quoted', 'escaped')
+    def __init__(self, start):
+        self.start = self.pos = start
+        self.count = 0
+        self.quoted = self.escaped = False
+    def check(self, out, limit):
+        if len(out)-self.start > 1048576: raise Refusal("encoded_size", 0)
+        while self.pos < len(out):
+            b = out[self.pos]
+            self.pos += 1
+            if not self.quoted and b in (0x20, 9, 10, 13): continue
+            self.count += 1
+            if self.count > limit: raise Refusal("encoded_size", 0)
+            if self.quoted:
+                if self.escaped: self.escaped = False
+                elif b == 0x5c: self.escaped = True
+                elif b == 0x22: self.quoted = False
+            elif b == 0x22: self.quoted = True
+
+def _check_encoded_size(r, limit):
+    depth, quoted, escaped, count = r.depth, False, False, 0
+    for i in range(r.pos, min(len(r.buf), r.pos + 1048577)):
+        if i-r.pos >= 1048576: raise r.refuse("encoded_size")
+        c = r.buf[i]
+        if not quoted and c in (0x20, 9, 10, 13): continue
+        count += 1
+        if count > limit: raise r.refuse("encoded_size")
+        if quoted:
+            if escaped: escaped = False
+            elif c == 0x5c: escaped = True
+            elif c == 0x22: quoted = False
+        elif c == 0x22: quoted = True
+        elif c in (0x7b, 0x5b):
+            depth += 1
+            if depth > 64: raise r.refuse("depth_exceeded")
+        elif c in (0x7d, 0x5d):
+            depth -= 1
+            if depth <= r.depth: return
 
 
 def _read_part(r):
@@ -1635,6 +2253,398 @@ def _read_loan_page(r):
     return v
 
 
+def _read_endpoint_refusal_detail(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = EndpointRefusalDetail()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "source":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.source = r.string()
+            elif key == "decision":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.decision = r.string()
+            elif key == "ask":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.ask = r.string()
+            elif key == "action":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.action = r.string()
+            elif key == "question":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.question = r.string()
+            elif key == "credential":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.credential = r.string()
+            elif key == "retry_after_ms":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.retry_after_ms = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.action.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 128): raise r.refuse("bad_value")
+    _size = len(v.question.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 128): raise r.refuse("bad_value")
+    _size = len(v.credential.encode("utf-8", "surrogatepass"))
+    if _size != 0 and (_size < 1 or _size > 64): raise r.refuse("bad_value")
+    if v.retry_after_ms < 0 or v.retry_after_ms > 86400000: raise r.refuse("bad_value")
+    v.source = _open_enum(EndpointRefusalSource, v.source)
+    try:
+        v.decision = EndpointRefusalDecision(v.decision)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    try:
+        v.ask = EndpointRefusalAsk(v.ask)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_endpoint_producer_check(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = EndpointProducerCheck()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "kind":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.kind = r.string()
+            elif key == "copy":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.copy = r.string()
+            elif key == "state":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.state = r.string()
+            elif key == "reason":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.reason = r.string()
+            elif key == "checked":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.checked = _read_timestamp(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 31 != 31:
+        raise r.refuse("missing_field")
+    _size = len(v.kind.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.kind): raise r.refuse("bad_value")
+    _size = len(v.copy.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.copy): raise r.refuse("bad_value")
+    _size = len(v.reason.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise r.refuse("bad_value")
+    try:
+        v.state = EndpointProducerCheckState(v.state)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_endpoint_service_state(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = EndpointServiceState()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "service":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.service = r.string()
+            elif key == "readiness":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.readiness = r.string()
+            elif key == "reason":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.reason = r.string()
+            elif key == "guarantees":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.guarantees = r.str_list()
+            elif key == "capabilities":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.capabilities = r.str_map()
+            elif key == "definition_hash":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.definition_hash = r.string()
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 63 != 63:
+        raise r.refuse("missing_field")
+    _size = len(v.service.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.service): raise r.refuse("bad_value")
+    _size = len(v.reason.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise r.refuse("bad_value")
+    _size = len(v.guarantees)
+    if _size > 64: raise r.refuse("bad_value")
+    if isinstance(v.guarantees, list):
+        for oa_element in v.guarantees:
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 128: raise r.refuse("bad_value")
+    if isinstance(v.guarantees, list):
+        for oa_element in v.guarantees:
+            if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise r.refuse("bad_value")
+    _size = len(v.capabilities)
+    if _size > 32: raise r.refuse("bad_value")
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities:
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size < 1 or _size > 64: raise r.refuse("bad_value")
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities:
+            if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in oa_element): raise r.refuse("bad_value")
+    if isinstance(v.capabilities, dict):
+        for oa_element in v.capabilities.values():
+            _size = len(oa_element.encode("utf-8", "surrogatepass"))
+            if _size > 256: raise r.refuse("bad_value")
+    _size = len(v.definition_hash.encode("utf-8", "surrogatepass"))
+    if _size < 71 or _size > 71: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.definition_hash): raise r.refuse("bad_value")
+    try:
+        v.readiness = EndpointServiceReadiness(v.readiness)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_endpoint_description(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    _check_encoded_size(r, 1048576)
+    r.enter()
+    r.pos += 1
+    v = EndpointDescription()
+    seen = 0
+    r.ws()
+    unknown_keys = set()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            elif key == "program":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.program = r.string()
+            elif key == "version":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.version = r.string()
+            elif key == "services":
+                if seen & 8:
+                    raise r.refuse("duplicate_field")
+                seen |= 8
+                v.services = _read_list(r, _read_endpoint_service_state)
+            elif key == "refusal":
+                if seen & 16:
+                    raise r.refuse("duplicate_field")
+                seen |= 16
+                v.refusal = _read_endpoint_refusal_detail(r)
+            elif key == "reason":
+                if seen & 32:
+                    raise r.refuse("duplicate_field")
+                seen |= 32
+                v.reason = r.string()
+            elif key == "checks":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.checks = _read_list(r, _read_endpoint_producer_check)
+            else:
+                if key in unknown_keys:
+                    raise r.refuse("duplicate_key")
+                unknown_keys.add(key)
+                r.skip_value()
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 47 != 47:
+        raise r.refuse("missing_field")
+    _size = len(v.program.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    _size = len(v.version.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    _size = len(v.services)
+    if _size > 64: raise r.refuse("bad_value")
+    _size = len(v.reason.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    if any(c < "\x20" or "\x7f" <= c <= "\x9f" for c in v.reason): raise r.refuse("bad_value")
+    _size = len(v.checks)
+    if _size > 64: raise r.refuse("bad_value")
+    try:
+        v.outcome = EndpointDescriptionOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
+def _read_endpoint_description_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = EndpointDescriptionResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_endpoint_description(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def _read_oa_lending_lend_arguments(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -1684,6 +2694,11 @@ def _read_oa_lending_lend_arguments(r):
                     raise r.refuse("duplicate_field")
                 seen |= 32
                 v.resource_lease = r.string()
+            elif key == "give_up_after":
+                if seen & 64:
+                    raise r.refuse("duplicate_field")
+                seen |= 64
+                v.give_up_after = r.boolean()
             else:
                 raise r.refuse("unknown_field")
             r.ws()
@@ -2108,6 +3123,11 @@ _JSON_RECORDS = {
     LendResult: (_write_lend_result, _read_lend_result),
     ReturnResult: (_write_return_result, _read_return_result),
     LoanPage: (_write_loan_page, _read_loan_page),
+    EndpointRefusalDetail: (_write_endpoint_refusal_detail, _read_endpoint_refusal_detail),
+    EndpointProducerCheck: (_write_endpoint_producer_check, _read_endpoint_producer_check),
+    EndpointServiceState: (_write_endpoint_service_state, _read_endpoint_service_state),
+    EndpointDescription: (_write_endpoint_description, _read_endpoint_description),
+    EndpointDescriptionResult: (_write_endpoint_description_result, _read_endpoint_description_result),
 }
 
 
@@ -2446,13 +3466,26 @@ def serve_endpoint(frame, program, version, *services, closed=None):
         return exchange(frame)
     return _service_reply(request, "", DispatchError("unknown_service"))
 
+def _session_description_arguments(description, contract):
+    if description is None or description.outcome != "described":
+        return frozenset()
+    services = [service for service in description.services if service.service == contract]
+    if len(services) != 1 or services[0].readiness != "ready":
+        return frozenset()
+    return frozenset(key for key, value in services[0].capabilities.items() if value == "true")
+
 _SERVICE_RECORDS = {
     "Part": (Part, [("role", "string", "never"), ("digest", "string", "never"), ("length", "i64", "never"), ("delivery", "enum", "never"), ("backing", "enum", "absent"), ("device", "enum", "absent"), ("handle", "i64", "never"), ("offset", "i64", "never"), ("writable", "bool", "never"), ("path", "string", "absent"), ("link_type", "enum", "absent"), ("ready", "i64", "absent"), ]),
     "Loan": (Loan, [("id", "string", "never"), ("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("parts", "list<Part>", "never"), ("lease", "i64", "never"), ("residence", "enum", "never"), ("proven", "bool", "never"), ]),
     "LendResult": (LendResult, [("outcome", "enum", "never"), ("loan", "Loan", "absent"), ("detail", "string", "never"), ("refusal", "OAImported0", "absent"), ("ended", "i64", "absent"), ]),
     "ReturnResult": (ReturnResult, [("outcome", "enum", "never"), ("detail", "string", "never"), ]),
     "LoanPage": (LoanPage, [("outcome", "enum", "never"), ("loans", "list<Loan>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ]),
-    "OALendingLendArguments": (_LendingLendArguments, [("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("accepts", "list<enum>", "never"), ("devices", "list<enum>", "never"), ("resource_lease", "string", "never"), ]),
+    "EndpointRefusalDetail": (EndpointRefusalDetail, [("source", "enum", "never"), ("decision", "enum", "never"), ("ask", "enum", "never"), ("action", "string", "absent"), ("question", "string", "absent"), ("credential", "string", "absent"), ("retry_after_ms", "i64", "zero"), ]),
+    "EndpointProducerCheck": (EndpointProducerCheck, [("kind", "string", "never"), ("copy", "string", "never"), ("state", "enum", "never"), ("reason", "string", "never"), ("checked", "string", "never"), ]),
+    "EndpointServiceState": (EndpointServiceState, [("service", "string", "never"), ("readiness", "enum", "never"), ("reason", "string", "never"), ("guarantees", "list<string>", "never"), ("capabilities", "map<string,string>", "never"), ("definition_hash", "string", "never"), ]),
+    "EndpointDescription": (EndpointDescription, [("outcome", "enum", "never"), ("program", "string", "never"), ("version", "string", "never"), ("services", "list<EndpointServiceState>", "never"), ("refusal", "EndpointRefusalDetail", "absent"), ("reason", "string", "never"), ("checks", "list<EndpointProducerCheck>", "zero"), ]),
+    "EndpointDescriptionResult": (EndpointDescriptionResult, [("value", "EndpointDescription", "never"), ]),
+    "OALendingLendArguments": (_LendingLendArguments, [("store", "string", "never"), ("object", "string", "never"), ("program", "string", "never"), ("accepts", "list<enum>", "never"), ("devices", "list<enum>", "never"), ("resource_lease", "string", "never"), ("give_up_after", "bool", "absent"), ]),
     "OALendingReturnArguments": (_LendingReturnArguments, [("loan", "string", "never"), ]),
     "OALendingLoansArguments": (_LendingLoansArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ("timeout_ms", "i64", "absent"), ]),
@@ -2484,7 +3517,11 @@ class Lending:
         call answers no_acceptable_delivery. devices lists the device handle
         types the process imports. Gated by abstraction.storage/lend on the
         object and the program. Content no store holds is unknown_object; busy
-        is a holding being filled for another caller past the caller's deadline."""
+        is a holding being filled for another caller past the caller's deadline.
+        give_up_after true says this loan's borrower needs the holding no longer
+        than the loan. When the loan ends and the holding's proof has ended, the
+        lender gives the holding up, provided nothing else wants it. Absent or
+        false keeps today's behaviour."""
         raise NotImplementedError
 
     def return_(self, loan: str) -> ReturnResult:
@@ -2505,8 +3542,26 @@ class LendingClient(Lending):
 
     def __init__(self, transport):
         self._transport = transport
+        self._described_arguments = frozenset()
+        self._described_transport = None
+
+    def with_description(self, description: EndpointDescription):
+        """Use the Describe result of this retained session."""
+        transport = self._transport
+        client = LendingClient(transport)
+        client._described_arguments = _session_description_arguments(description, "abstraction.storage/lend@2")
+        client._described_transport = transport
+        return client
 
     def lend(self, store: str, object: str, program: str, accepts: list[Delivery], devices: list[DeviceHandle], resource_lease: str) -> LendResult:
+        return self._send_lend(store, object, program, accepts, devices, resource_lease,None, self._transport)
+
+    def lend_with_give_up_after(self, store: str, object: str, program: str, accepts: list[Delivery], devices: list[DeviceHandle], resource_lease: str, give_up_after: bool | None) -> LendResult:
+        if self._transport is not self._described_transport or "Lend.give_up_after" not in self._described_arguments:
+            raise DispatchError("unknown_field")
+        return self._send_lend(store, object, program, accepts, devices, resource_lease,give_up_after, self._described_transport)
+
+    def _send_lend(self, store, object, program, accepts, devices, resource_lease,give_up_after, _session_transport):
         _service_check("string", store)
         _service_check("string", object)
         _service_check("string", program)
@@ -2520,9 +3575,12 @@ class LendingClient(Lending):
         _args.accepts = accepts
         _args.devices = devices
         _args.resource_lease = resource_lease
+        if give_up_after is not None:
+            _service_check("bool", give_up_after)
+            _args.give_up_after = give_up_after
         _arguments = _service_encode(_write_oa_lending_lend_arguments, _args, 1)
         _service_decode(_read_oa_lending_lend_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/lend@2", "Lend", _arguments), "abstraction.storage/lend@2", "Lend")
+        _payload = _service_response(_service_exchange(_session_transport, "abstraction.storage/lend@2", "Lend", _arguments), "abstraction.storage/lend@2", "Lend")
         _result = _service_decode(_read_oa_lending_lend_result, _payload, 1)
         return _result.value
 
@@ -2621,7 +3679,11 @@ class LendingDispatcher:
 
     def _invoke_lend(self, args):
         try:
-            result = self.handler.lend(args.store, args.object, args.program, args.accepts, args.devices, args.resource_lease)
+            extended = getattr(self.handler, "lend_with_give_up_after", None)
+            if callable(extended):
+                result = extended(args.store, args.object, args.program, args.accepts, args.devices, args.resource_lease,args.give_up_after if args.give_up_after is not None else None)
+            else:
+                result = self.handler.lend(args.store, args.object, args.program, args.accepts, args.devices, args.resource_lease)
         except ServiceError:
             raise
         except Exception:
@@ -2951,7 +4013,6 @@ def _encode_part_at(v, depth):
     _check_part(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_part(out, v, depth)
-    _decode_part_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -2986,7 +4047,6 @@ def _encode_loan_at(v, depth):
     _check_loan(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_loan(out, v, depth)
-    _decode_loan_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -3021,7 +4081,6 @@ def _encode_lend_result_at(v, depth):
     _check_lend_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_lend_result(out, v, depth)
-    _decode_lend_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -3056,7 +4115,6 @@ def _encode_return_result_at(v, depth):
     _check_return_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_return_result(out, v, depth)
-    _decode_return_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -3091,7 +4149,6 @@ def _encode_loan_page_at(v, depth):
     _check_loan_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_loan_page(out, v, depth)
-    _decode_loan_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 

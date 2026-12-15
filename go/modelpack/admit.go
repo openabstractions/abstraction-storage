@@ -277,7 +277,13 @@ func Admit(ctx context.Context, adm *Admissions, records *modelfiles.SpanRecords
 		}
 	}
 	if !recorded && how != AdmittedVouched {
-		if err := records.Put(modelfiles.SpanRecord{Digest: o.Object, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
+		// The pinned handle kept writers out through the decode, so the
+		// record names the package as it was decoded.
+		rec := modelfiles.SpanRecord{Digest: o.Object, Length: a.Index.Length, Spans: a.Index.Spans}
+		if binding, err := modelfiles.FileBinding(f.Fd()); err == nil {
+			rec.Bindings = []string{binding}
+		}
+		if err := records.Put(ctx, rec); err != nil {
 			return Admission{}, err
 		}
 	}
@@ -338,8 +344,13 @@ func FillAdmitted(ctx context.Context, adm *Admissions, records *modelfiles.Span
 	if dev != nil {
 		defer dev.Done()
 	}
-	fill := func(ctx context.Context, src modelfiles.Extent, digest string, decode modelfiles.Decoder, release func()) (*modelfiles.Section, error) {
-		return records.FillAdmitted(ctx, src, digest, a.Index.Spans, decode, release)
+	fill := func(ctx context.Context, src modelfiles.Extent, digest string, decode modelfiles.FedDecoder, release func()) (*modelfiles.Section, error) {
+		if o.Fed {
+			return records.FillAdmittedFed(ctx, src, digest, a.Index.Spans, decode, release)
+		}
+		return records.FillAdmitted(ctx, src, digest, a.Index.Spans, func(ctx context.Context, view []byte, spans []string) (func(int) func([]byte), error) {
+			return decode(ctx, view, spans, nil)
+		}, release)
 	}
 	return decodeFill(ctx, fill, a, digest, o.Workers, report, nil, dev, fillLogf(o), o.Release)
 }

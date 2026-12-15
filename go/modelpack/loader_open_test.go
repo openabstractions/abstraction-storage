@@ -31,7 +31,7 @@ func TestOpenLoaderLeavesFilesAnotherWriterIsWriting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := OpenCatalogue(CatalogueOptions{Dir: f.Catalogue, Logf: t.Logf})
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: f.Catalogue, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func TestOpenLoaderLeavesFilesAnotherWriterIsWriting(t *testing.T) {
 		killed = append(killed, old)
 	}
 
-	l, err := OpenLoader(root, LoaderOptions{Name: "setup", Logf: t.Logf})
+	l, err := OpenLoader(root, LoaderOptions{Context: t.Context(), Name: "setup", Logf: t.Logf})
 	if err != nil {
 		t.Fatalf("the store did not open while its writer wrote: %v", err)
 	}
@@ -125,7 +125,7 @@ func TestPackagedCountsAProvenArchiveChooseAnswersSecond(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := OpenCatalogue(CatalogueOptions{Dir: f.Catalogue, KeepPlain: true, Logf: t.Logf})
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: f.Catalogue, KeepPlain: true, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,13 +175,13 @@ func TestPackagedCountsAProvenArchiveChooseAnswersSecond(t *testing.T) {
 // INF-MP16: only a missing catalogue is ErrNoStore.
 func TestOpenLoaderDistinguishesMissingCatalogueFromWrongType(t *testing.T) {
 	root := t.TempDir()
-	if _, err := OpenLoader(root, LoaderOptions{Logf: t.Logf}); !errors.Is(err, ErrNoStore) {
+	if _, err := OpenLoader(root, LoaderOptions{Context: t.Context(), Logf: t.Logf}); !errors.Is(err, ErrNoStore) {
 		t.Fatalf("absent catalogue: %v", err)
 	}
 	if err := os.WriteFile(Folders(root).Catalogue, []byte("not a catalogue folder"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := OpenLoader(root, LoaderOptions{Logf: t.Logf}); err == nil || errors.Is(err, ErrNoStore) {
+	if _, err := OpenLoader(root, LoaderOptions{Context: t.Context(), Logf: t.Logf}); err == nil || errors.Is(err, ErrNoStore) {
 		t.Fatalf("malformed catalogue was treated as absent: %v", err)
 	}
 }

@@ -50,18 +50,30 @@ func (c receiver) Missing(digests []string) (api.MissingResult, error) {
 	ctx := context.WithValue(c.ctx, missingCallKey{}, true)
 	readable := make(map[string]bool, len(asked))
 	for _, digest := range asked {
-		switch decide(ctx, c.scope, c.registry.policy, c.peer, digest) {
+		switch decideFor(ctx, c.scope, c.registry.readPolicy(), callerOf(c.ctx, c.peer), digest) {
 		case "":
 			readable[digest] = true
 		case "unavailable":
 			return result(api.MissingOutcomeUnavailable)
 		}
 	}
-	if len(readable) == 0 {
+	// A profile keeping its own objects answers for the caller's own.
+	owned := map[string]bool{}
+	admitted := false
+	if present := c.registry.presentFor(callerOf(c.ctx, c.peer)); present != nil {
+		for _, digest := range asked {
+			has, ok := present(c.ctx, c.peer, digest)
+			owned[digest], admitted = has, admitted || ok
+		}
+	}
+	if len(readable) == 0 && !admitted {
 		return result(api.MissingOutcomeForbidden)
 	}
 	missing := []string{}
 	for _, digest := range asked {
+		if owned[digest] {
+			continue
+		}
 		if !readable[digest] {
 			missing = append(missing, digest)
 			continue

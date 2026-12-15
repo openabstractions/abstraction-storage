@@ -254,7 +254,7 @@ func TestFillDecodedRefusals(t *testing.T) {
 	for i := range rec.Spans {
 		rec.Spans[i] = digestOf(nil)[7:]
 	}
-	if err := r.Put(rec); err != nil {
+	if err := r.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
 	var n counter

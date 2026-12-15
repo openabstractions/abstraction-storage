@@ -65,8 +65,13 @@ func TestAdmitThenLoadWithoutAHash(t *testing.T) {
 		got.Path != f.pack || got.Identity == "" {
 		t.Fatalf("admission %+v", got)
 	}
-	if rec, ok := recs.Lookup(f.digest); !ok || !slices.Equal(rec.Spans, f.index.Spans) {
+	rec, ok := recs.Lookup(f.digest)
+	if !ok || !slices.Equal(rec.Spans, f.index.Spans) {
 		t.Fatal("admission recorded no span record of the object")
+	}
+	// The record names the package as the admission decoded it.
+	if binding, err := pathBinding(f.pack); err != nil || !rec.Holds(binding) {
+		t.Fatalf("the record names %v, not the package's %q (%v)", rec.Bindings, binding, err)
 	}
 	if a, ok := adm.Lookup(archive, f.digest); !ok || a != got {
 		t.Fatalf("admission lookup %+v (%v)", a, ok)

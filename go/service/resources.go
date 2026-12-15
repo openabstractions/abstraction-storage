@@ -28,8 +28,10 @@ const MaxPerScope = 8
 const IdleLifetime = 30 * time.Second
 
 type resource struct {
-	mu            sync.Mutex
-	file          *os.File
+	mu   sync.Mutex
+	file *os.File
+	// src is a profile's own object (EnableSources); file is then nil.
+	src           Source
 	initial       os.FileInfo
 	stamp         string
 	digest, scope string
@@ -39,6 +41,11 @@ type resource struct {
 func (r *resource) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.src != nil {
+		//unchecked: a closed resource has no reader left
+		r.src.Close()
+		r.src = nil
+	}
 	if r.file != nil {
 		r.file.Close()
 		r.file = nil
@@ -46,6 +53,9 @@ func (r *resource) close() {
 }
 
 type registry struct {
+	// readStarting runs as each read of an open object starts; a test sets
+	// it before the service serves.
+	readStarting  func(offset int64)
 	mu            sync.Mutex
 	store         storage.Store
 	policy        Policy
@@ -55,6 +65,24 @@ type registry struct {
 	closed        bool
 	now           func() time.Time
 	expiry        *expiry
+	// sources opens a profile's own objects the store does not hold.
+	sources SourceFor
+	// present reports a profile's own object for the caller, and whether the
+	// caller may keep such objects at all.
+	present PresentFor
+	// hooks, when set, decide every reader call and answer Missing in place
+	// of policy and present.
+	hooks CallerHooks
+}
+
+// readPolicy is the reader's decision for a named caller.
+func (r *registry) readPolicy() callerPolicy {
+	if r.hooks.Read != nil {
+		return r.hooks.Read
+	}
+	return func(ctx context.Context, caller Caller, digest string) error {
+		return r.policy(ctx, caller.Peer, digest)
+	}
 }
 
 func newRegistry(store storage.Store, policy Policy) *registry {
@@ -98,7 +126,7 @@ type receiver struct {
 }
 
 func (c receiver) authorization(digest string) string {
-	return decide(c.ctx, c.scope, c.registry.policy, c.peer, digest)
+	return decideFor(c.ctx, c.scope, c.registry.readPolicy(), callerOf(c.ctx, c.peer), digest)
 }
 
 // decide returns "" for an explicit permit, unavailable for a failed decision
@@ -111,6 +139,17 @@ func decide(ctx context.Context, scope string, policy Policy, peer *identity.Pee
 		return "unavailable"
 	}
 	return policyStatus(ctx, policy(ctx, peer, digest))
+}
+
+// decideFor decides as decide does, for a named caller.
+func decideFor(ctx context.Context, scope string, policy callerPolicy, caller Caller, digest string) string {
+	if scope == "" {
+		return "forbidden"
+	}
+	if ctx.Err() != nil {
+		return "unavailable"
+	}
+	return policyStatus(ctx, policy(ctx, caller, digest))
 }
 
 // policyStatus maps a policy result: "" permits, unavailable for a failed
@@ -176,6 +215,9 @@ func (c receiver) Open(digest string) (api.OpenResult, error) {
 		r.mu.Unlock()
 	}()
 	ref, found := r.store.Find(digest)
+	if !found && r.sources != nil {
+		return c.openSource(digest)
+	}
 	if !found {
 		return result(api.OpenOutcomeNotFound)
 	}
@@ -236,6 +278,7 @@ func (c receiver) find(handle string) (*resource, string) {
 	}
 	return v, ""
 }
+
 func (c receiver) Read(handle string, offset, maxBytes int64) (api.ReadResult, error) {
 	result := func(s api.ReadOutcome) (api.ReadResult, error) { return api.ReadResult{Outcome: s}, nil }
 	if offset < 0 || maxBytes < 1 || maxBytes > 65536 || len(handle) > 128 {
@@ -260,8 +303,14 @@ func (c receiver) Read(handle string, offset, maxBytes int64) (api.ReadResult, e
 	v.expires = r.now().Add(IdleLifetime)
 	r.mu.Unlock()
 	r.expiry.note(IdleLifetime)
+	if r.readStarting != nil {
+		r.readStarting(offset)
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	if v.src != nil {
+		return c.readSource(v, offset, maxBytes)
+	}
 	if v.file == nil {
 		return result(api.ReadOutcomeGap)
 	}

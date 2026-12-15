@@ -7,6 +7,10 @@ from that listener. Held by: `idl/gen/service_test.go`
 (`TestDispatcherTableCarriesRemoteProfile`) and `serve/runtime_remote_test.go`
 (`TestRemoteRuntimeDescribeUsesLiveGrantAndExplicitServices`).
 
+**Paired chat text.** `content.thrift` methods keep `local` as their published profile. One listener offers five of them to paired keys: the runtime's paired listener serves `content-reader@1` `Missing` and `content-writer@1` `Begin`, `Append`, `Commit` and `Abort` to a paired key for the chat input a relaying runtime writes before it starts that chat (`decisions/RULING-2026-12-22-requests-stream.md`, B8). The listener marks those methods `call` itself, after its own receiving check and audit, and runs each through the runtime's one storage writer as the paired key's own subject (STO-W20). Every other method, and every other listener, keeps `local`. The profile stays `local` in `content.thrift` because a general paired listener offers no store: this is the one listener that does, for one purpose. Held by: `serve/runtime_remote_content_test.go` (`TestPairedKeyStoresOnlyItsOwnChatText`).
+
+A host that names its caller without a local process, such as a paired key, gets the content reader and writer for that caller's subject; its scope is that subject, and the disk floor, the per-app budget and the request records apply to it as to a local app. Held by: `go/service/caller_test.go` (`TestPairedKeyWritesThroughTheOneWriter`, `TestPairedScopeNeverEqualsALocalScope`, `TestNoPeerServesReaderAndWriterOnly`).
+
 Binds: `content.thrift`
 
 `content.thrift` defines [`abstraction.storage/content-reader@1`](https://openabstractions.github.io/reference.html#concept-storage.content-reader-service),
@@ -404,6 +408,19 @@ service/transport refusal, with content state held by its Go owner.
   Storage names no archive folder: the runtime supplies the download
   archive (`DL-R62`) as the keeper. Go: `service.ArchiveKeep`,
   `RemovalOptions.ArchiveKeep`.
+- **[STO-W20] Text request input.** `input:text` is a request input profile beside
+  `input:image` and `input:audio`, under the STO-W12 record and STO-T7 lifetime rules. At
+  publication, bytes that are valid UTF-8 and match no `input:image` or `input:audio` form
+  name `input:text`. The upload needs no rule of its own: it is admitted for a proven program
+  of the runtime's own account that no live Block names, and for a paired key writing to its
+  own records. The record authorizes a read the runtime makes for a chat request the same
+  subject starts, and a read the local model host makes for such a request while the runtime
+  has relayed it there and it names the object (`abstraction-inference` INF-V7). Each object
+  is sealed as it is appended: AES-256-GCM in 64 KiB chunks under a fresh data key, wrapped
+  by `wrap@1` (`abstraction-credentials` CRED-W1) for the writer's account and program with
+  the digest and profile bound. It lives in the account's private, no-backup request-input
+  folder; it is never placed on a remote store, an archive or a keep location, and never
+  enters a log, a diagnostic bundle or an evidence file.
 
 Go `client.NewWriter`, `NewRequestID` and `Writer.Begin/Append/Commit/Abort`
 validate result invariants; `Writer.Write` resumes by identity, follows
@@ -1373,7 +1390,13 @@ catalogue is opened with `KeepPlain`.
   loader's `DeviceChoice`, by the decode policy its profile names
   (INF-MP14), and the object length the host counted the section at. No
   hash runs on the way, and the section is lent at once with `Proven`
-  false.
+  false. That holds for a package with a proven fill on this computer. A
+  fill from a package with none is checked beside the fill on the bytes it
+  places: each span against the index as soon as its bytes are final,
+  whichever processor or card decoded them, and the whole object against
+  its digest in order, with no read from disk and no wait in the fill. A
+  call that read its loan holds its terminal state until the check's
+  outcome arrives on the ended pipe (STO-L10).
 - **Proving.** The host calls `Prove` before it lends the section. Prove
   takes a hold on the section (`Section.Hold`) at once, so an engine that
   copies the bytes and releases its loan leaves the proof its section,
@@ -1534,18 +1557,28 @@ document and `lend.thrift` keeps `lend@1` as written.
   before the loan. A borrower that receives `d` on the ended pipe of a loan
   with a `promise` part ends every call that read that part as failed with
   detail `part:proof_failed`, drops what it computed from the part, and
-  returns the loan. A call that read a part whose proof is pending holds its
-  terminal state until the loan's proof has held or failed.
+  returns the loan. A call that read a loan whose `proven` is false holds
+  its terminal state until the loan's ended pipe carries a release byte, a
+  cause byte or end of file (STO-L11).
 - **[STO-L11] The ended pipe.** `LendResult.ended` is the read end of a pipe
   whose only write end the lender holds. One byte, `d` or `r`, then end of
   file means the lender ended the loan; end of file alone means the lender
-  exited. The caller keeps it and passes it to no other process. Before its
-  cause byte the lender may write `p` once, meaning every promise part's
-  bytes matched their digests; the pipe stays open after `p`. The lender
-  writes `p` only on a loan that carries a `promise` part, which it makes
-  only for a borrower whose `accepts` lists `promise`. A restarted lender
+  exited. The caller keeps it and passes it to no other process. On a loan
+  with `proven` false the lender writes one release byte before any cause
+  byte: `p` when every lent byte matched its digest or when a span record
+  of the object holds the file's binding, and `u` when its proof stopped
+  without an outcome. The pipe stays open after it. While a borrower's call
+  waits for that byte, the proof runs at normal priority. On battery the
+  lender writes `u` at once. A restarted lender
   adopts no loans; a borrower whose ended pipe reached end of file gets a
   new pipe with its next Lend.
+- **[STO-L12] A loan that wants no holding after it.** A `Lend` with
+  `give_up_after` true marks its loan as wanting no holding after it. When
+  such a loan ends, the lender gives the holding up once its proof has
+  ended, provided every loan of the holding since it was placed carried the
+  flag and no loan is in force, no borrow is reserved and no borrow waits
+  for its fill. Otherwise the holding is kept as it would be without the
+  flag.
 
 ## Bounds
 
@@ -1554,7 +1587,7 @@ connections, 1 MiB control frames, 1..65536 bytes per read, 30 idle seconds
 to expiry, a one-second sweep. Writer: 16 uploads globally, four per
 subject, 256 request records, 1..65536 bytes per `Append`, 30 idle seconds
 to expiry, identities retained ten minutes past their last `Begin` or
-result. Changes: capacity default 4096 entries, interval default one
+result. A `Begin` beyond the 16 global or four per-subject uploads waits, in arrival order, until an upload ends by commit, `Abort`, a mismatch or expiry, and answers `exhausted` when the caller's time ends first; one subject never holds more than four of the 16 uploads, so other subjects still find places. The 256 request records stay a refusal. Changes: capacity default 4096 entries, interval default one
 second, at most 16 concurrent `Observe` waiters, `wait_ms` 0..30000. List:
 at most eight snapshots, each 30 idle seconds. Inventory: at most 65536
 records per composition, at most eight compositions, each 30 idle seconds.

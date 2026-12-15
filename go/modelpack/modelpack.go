@@ -605,6 +605,14 @@ func readerAt(src io.ReaderAt) readFunc {
 // batches beside the CPU workers (deviceFill). base holds the index's
 // base object for its delta units, already checked by baseFor.
 func unpack(ctx context.Context, dst []byte, index Index, proof []string, workers int, verify bool, open openFunc, patches []*fixedPatch, dev *deviceFill, base []byte) error {
+	return unpackFed(ctx, dst, index, proof, workers, verify, open, patches, dev, base, nil)
+}
+
+// unpackFed is unpack that calls spanDone, when not nil, with each span
+// once every unit touching it is decoded, by the CPU or copied back from
+// the device, on the goroutine that completed it. Escapes the span's units
+// left for the fill's pass are still to apply then.
+func unpackFed(ctx context.Context, dst []byte, index Index, proof []string, workers int, verify bool, open openFunc, patches []*fixedPatch, dev *deviceFill, base []byte, spanDone func(int)) error {
 	if index.Base != nil && int64(len(base)) != index.Base.Length {
 		return fmt.Errorf("%w: base %s", ErrBase, index.Base.Digest)
 	}
@@ -650,10 +658,28 @@ func unpack(ctx context.Context, dst []byte, index Index, proof []string, worker
 		once.Do(func() { first = err })
 		failed.Store(true)
 	}
+	// unitDone counts unit i decoded, by the CPU or the device, in each of
+	// its spans; the unit that completes a span hands it to spanDone and,
+	// with verify, checks it.
+	unitDone := func(i int) error {
+		lo, hi := spanRange(&units[i])
+		for s := lo; s <= hi; s++ {
+			if pending[s].Add(-1) != 0 {
+				continue
+			}
+			if spanDone != nil {
+				spanDone(s)
+			}
+			if verify && sha256.Sum256(spanOf(dst, s)) != spans[s] {
+				return fmt.Errorf("%w: span %d at byte %d", modelfiles.ErrDigest, s, s*modelfiles.ChunkSize)
+			}
+		}
+		return nil
+	}
 	var taken []bool
 	if dev != nil {
 		taken = dev.take(units)
-		wg.Go(func() { dev.run(ctx, dst, units, open, workers, maxPacked, patches, fail, &failed) })
+		wg.Go(func() { dev.run(ctx, dst, units, open, workers, maxPacked, patches, fail, &failed, unitDone) })
 	}
 	for range workers {
 		wg.Go(func() {
@@ -681,15 +707,9 @@ func unpack(ctx context.Context, dst []byte, index Index, proof []string, worker
 					fail(err)
 					return
 				}
-				lo, hi := spanRange(c)
-				for s := lo; s <= hi; s++ {
-					if pending[s].Add(-1) != 0 || !verify {
-						continue
-					}
-					if sha256.Sum256(spanOf(dst, s)) != spans[s] {
-						fail(fmt.Errorf("%w: span %d at byte %d", modelfiles.ErrDigest, s, s*modelfiles.ChunkSize))
-						return
-					}
+				if err := unitDone(i); err != nil {
+					fail(err)
+					return
 				}
 			}
 		})

@@ -325,7 +325,7 @@ func TestNativeWriterStaleLegacyLifetimeCannotReserveAfterCanonical(t *testing.T
 		t.Fatal(err)
 	}
 	t.Cleanup(stale.close)
-	legacy := writeReceiver{stale, n[0].binding.legacy, nil, context.Background()}
+	legacy := writeReceiver{writers: stale, scope: n[0].binding.legacy, ctx: context.Background()}
 	k.c = n[0].receiver(k.c)
 	body := []byte("canonical reservation")
 	request := strings.Repeat("s", 32)
@@ -350,7 +350,11 @@ func TestNativeWriterVersionAliasesShareUploadLimit(t *testing.T) {
 			t.Fatal(result)
 		}
 	}
-	result, _ := n[1].receiver(k.c).Begin(strings.Repeat("z", 32), named([]byte("extra")), 5)
+	ended, cancel := context.WithCancel(context.Background())
+	waitThenEnd(t, cancel)
+	over := n[1].receiver(k.c)
+	over.ctx = context.WithValue(ended, nativeBindingKey{}, n[1].binding)
+	result, _ := over.Begin(strings.Repeat("z", 32), named([]byte("extra")), 5)
 	if result.Outcome != api.BeginOutcomeExhausted {
 		t.Fatal("alias bypassed per-subject bound", result)
 	}

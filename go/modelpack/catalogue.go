@@ -2,6 +2,9 @@ package modelpack
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,12 +13,15 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
 	"github.com/openabstractions/abstraction-identity/fileid"
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
+	"github.com/openabstractions/abstraction-identity/go/recordfile"
 	digestfmt "github.com/openabstractions/abstraction-storage/go/digest"
+	"github.com/openabstractions/abstraction-storage/go/layout"
 	"github.com/openabstractions/abstraction-storage/go/modelfiles"
 )
 
@@ -104,6 +110,9 @@ type CatalogueOptions struct {
 	// while a loader could choose it (Choose). The runtime passes its own.
 	Admissions *Admissions
 	Logf       func(string, ...any)
+	// Context is the catalogue owner's lifetime: a write that meets a file
+	// another program holds waits until it ends. OpenCatalogue refuses nil.
+	Context context.Context
 }
 
 // Catalogue is this machine's catalogue of model representations, one file
@@ -112,6 +121,15 @@ type Catalogue struct {
 	o      CatalogueOptions
 	policy PackPolicy
 	mu     sync.Mutex
+	// kept holds each cause a damaged file was kept for, logged once.
+	kept sync.Map
+}
+
+// logKept logs that a damaged file was kept, once per file and cause.
+func (c *Catalogue) logKept(path string, err error, format string, args ...any) {
+	if _, told := c.kept.LoadOrStore(path+"\x00"+err.Error(), true); !told {
+		c.o.Logf(format, args...)
+	}
 }
 
 // OpenCatalogue opens, and creates when needed, the catalogue folder through
@@ -119,6 +137,9 @@ type Catalogue struct {
 func OpenCatalogue(o CatalogueOptions) (*Catalogue, error) {
 	if !filepath.IsAbs(o.Dir) {
 		return nil, errors.New("modelpack: the catalogue folder must be an absolute path")
+	}
+	if o.Context == nil {
+		return nil, errors.New("modelpack: the catalogue needs its owner's context, which bounds a write to a file another program holds")
 	}
 	policy := DefaultPackPolicy()
 	if o.Policy != nil {
@@ -165,9 +186,9 @@ func (c *Catalogue) path(object string) (string, error) {
 // Lookup answers the entry of object. A missing entry, and one that does not
 // parse, names another object or carries a representation out of bounds, is
 // answered as none and logged when present: the next pack records it again.
+// Lookup takes no lock: each entry is replaced whole, so a read finds the
+// old entry or the new one, also while a writer waits for a held file.
 func (c *Catalogue) Lookup(object string) (CatalogueEntry, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	return c.lookup(object)
 }
 
@@ -176,7 +197,9 @@ func (c *Catalogue) lookup(object string) (CatalogueEntry, bool) {
 	if err != nil {
 		return CatalogueEntry{}, false
 	}
-	f, err := os.Open(p)
+	// The entry opens with delete sharing, so a writer's replace never
+	// waits for this read; the read keeps the entry it opened.
+	f, err := recordfile.Open(p)
 	if err != nil {
 		return CatalogueEntry{}, false
 	}
@@ -255,7 +278,7 @@ func (c *Catalogue) put(e CatalogueEntry) error {
 	_, err = tmp.Write(data)
 	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = os.Rename(tmp.Name(), p)
+		err = recordfile.Replace(c.o.Context, tmp.Name(), p)
 	}
 	if err != nil {
 		//unchecked: removing a partly written entry of this call; the write error is what the caller is told
@@ -508,6 +531,57 @@ func (c *Catalogue) MarkPlainDamaged(path, object string, size int64) error {
 	return c.put(e)
 }
 
+// moveAside gives the file at path the first free name of
+// <path>.damaged, <path>.damaged-2 and on, and answers it; no file is
+// overwritten.
+func moveAside(path string) (string, error) {
+	var err error
+	for i := 1; i <= maxAsideNames; i++ {
+		aside := path + ".damaged"
+		if i > 1 {
+			aside += "-" + strconv.Itoa(i)
+		}
+		if _, serr := os.Lstat(aside); serr == nil {
+			continue
+		}
+		if err = renameAside(path, aside); err == nil {
+			return aside, nil
+		}
+		if _, serr := os.Lstat(aside); serr != nil {
+			return "", err
+		}
+	}
+	return "", fmt.Errorf("modelpack: %s.damaged to %s.damaged-%d are taken: %w", path, path, maxAsideNames, os.ErrExist)
+}
+
+// maxAsideNames is how many names beside a damaged file are tried.
+const maxAsideNames = 100
+
+// sameFileOf reports that two identities name one file, whatever its write
+// time: the same volume and file index, or device and inode.
+func sameFileOf(a, b string) bool {
+	i, j := strings.LastIndexByte(a, ':'), strings.LastIndexByte(b, ':')
+	return i > 0 && j > 0 && a[:i] == b[:j]
+}
+
+// damagedFileAt reports that path holds the damaged file recorded as
+// identity and size, and whether a program wrote into it since: its write
+// time is another than recorded.
+func damagedFileAt(path, identity string, size int64) (same, written bool) {
+	if sameIdentity(path, identity, size) {
+		return true, false
+	}
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() != size {
+		return false, false
+	}
+	now, err := identityOf(path)
+	if err != nil || !sameFileOf(now, identity) {
+		return false, false
+	}
+	return true, true
+}
+
 // PlainDamaged reports that the plain file of object at path is marked
 // damaged (MarkPlainDamaged): a loader fills nothing from it until the
 // runtime replaces it.
@@ -701,14 +775,15 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 }
 
 // plainFiles groups the plain representations of reps by file: the names
-// of one file share its identity and size.
+// of one file share its volume and file index and its size; a name
+// recorded after a write carries a later write time.
 func plainFiles(reps []Representation) [][]Representation {
 	var files [][]Representation
 	for _, r := range reps {
 		if r.Kind != KindPlain {
 			continue
 		}
-		i := slices.IndexFunc(files, func(f []Representation) bool { return f[0].Identity == r.Identity && f[0].Size == r.Size })
+		i := slices.IndexFunc(files, func(f []Representation) bool { return sameFileOf(f[0].Identity, r.Identity) && f[0].Size == r.Size })
 		if i < 0 {
 			files = append(files, []Representation{r})
 			continue
@@ -835,4 +910,449 @@ func (c *Catalogue) Held(adm *Admissions) ([]string, error) {
 		}
 	}
 	return out, err
+}
+
+// RetireDamaged replaces the damaged plain files of object once a plain
+// file of the object proven on this computer, and no name of a damaged
+// one, stands beside them: the object's span record in records is bound
+// to that file (provenHere). Without such a record nothing changes. Each name after a damaged file's first,
+// such as a part's name in a model's folder, comes to lead to the proven
+// copy in one step (replaceName): the name always leads to a file. Only
+// when every such name was replaced does the first name, the download's
+// own result, go, and the damaged bytes with it. A name that cannot be
+// replaced keeps the damaged file and its mark; the loaders choose the
+// proven copy, and the next call tries again. A file an app reads by path
+// is never touched, and a damaged file with names the catalogue does not
+// record keeps them (removePlain counts the file's links). It answers the
+// damaged names that now lead elsewhere or are gone.
+func (c *Catalogue) RetireDamaged(object string, records *modelfiles.SpanRecords) ([]string, error) {
+	unlock, err := c.lock()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	e, ok := c.lookup(object)
+	if !ok || e.PathReaders {
+		return nil, nil
+	}
+	at := slices.IndexFunc(e.Representations, func(r Representation) bool {
+		return r.Kind == KindPlain && !r.Damaged && sameIdentity(r.Path, r.Identity, r.Size) &&
+			!slices.ContainsFunc(e.Representations, func(d Representation) bool { return d.Damaged && d.Identity == r.Identity }) &&
+			provenHere(records, object, r.Path)
+	})
+	if at < 0 {
+		return nil, nil
+	}
+	fresh := e.Representations[at]
+	// The proven copy is held with writes refused while names are linked
+	// to it. A link changes its binding; the binding it has afterwards is
+	// recorded as proven too, since no write reached it meanwhile.
+	guard, proof := guardProven(records, object, fresh.Path)
+	if guard == nil {
+		c.o.Logf("modelpack: %s keeps its damaged files: the proven copy %s cannot be held against writes now; the next pass tries again", object, fresh.Path)
+		return nil, nil
+	}
+	defer guard.Close()
+	defer func() { rebindProven(c.o.Context, records, object, guard, proof, c.o.Logf) }()
+	var damaged []Representation
+	kept := e.Representations[:0:0]
+	for _, r := range e.Representations {
+		if r.Kind == KindPlain && r.Damaged {
+			damaged = append(damaged, r)
+			continue
+		}
+		kept = append(kept, r)
+	}
+	if len(damaged) == 0 {
+		return nil, nil
+	}
+	var removed []string
+	var noRoom error
+	for _, names := range plainFiles(damaged) {
+		left := len(names)
+		whole := true
+		// With the first name gone, the bytes a program wrote into the file
+		// stay under a later name moved aside before the names are replaced.
+		_, gone := os.Lstat(names[0].Path)
+		keepWritten := errors.Is(gone, os.ErrNotExist)
+		for _, r := range names[1:] {
+			same, written := damagedFileAt(r.Path, r.Identity, r.Size)
+			if keepWritten && same && written {
+				aside, err := moveAside(r.Path)
+				if err != nil {
+					c.logKept(r.Path, err, "modelpack: %s keeps its damaged file under %s, which a program wrote into: %v", object, r.Path, err)
+					kept = append(kept, r)
+					whole = false
+					continue
+				}
+				c.o.Logf("modelpack: %s: the damaged plain file under %s, which a program wrote into, was kept as %s", object, r.Path, aside)
+				keepWritten, same = false, true
+				if err := retireStep(); err != nil {
+					return removed, err
+				}
+			}
+			if !same {
+				// A pass that stopped after this name was replaced left it
+				// leading to the proven copy, or to a proven copy of its
+				// bytes: the name counts as replaced.
+				if st, err := os.Lstat(r.Path); err == nil && replacedName(r.Path, st, fresh) {
+					if identity, err := identityOf(r.Path); err == nil {
+						c.o.Logf("modelpack: %s: the name %s leads to the proven copy already", object, r.Path)
+						kept = append(kept, Representation{Kind: KindPlain, Digest: object, Size: fresh.Size, Path: r.Path, Identity: identity})
+						removed = append(removed, r.Path)
+						left--
+						continue
+					}
+				}
+			}
+			if _, err := os.Lstat(r.Path); errors.Is(err, os.ErrNotExist) && same {
+				// Moved aside: the name leads to the proven copy from now.
+			} else if _, aside := os.Lstat(r.Path + ".damaged"); errors.Is(err, os.ErrNotExist) && aside == nil {
+				// A pass that stopped after moving the written file aside
+				// left the name empty: it leads to the proven copy now.
+				c.o.Logf("modelpack: %s: the name %s, moved aside by an earlier pass, leads to the proven copy", object, r.Path)
+				// The written bytes stand aside already: no later name is
+				// moved aside for them.
+				keepWritten = false
+			} else if errors.Is(err, os.ErrNotExist) {
+				c.o.Logf("modelpack: %s: its damaged plain file's name %s is gone", object, r.Path)
+				left--
+				continue
+			} else if !same {
+				c.o.Logf("modelpack: %s keeps the name %s: it holds another file than the damaged one recorded", object, r.Path)
+				kept = append(kept, r)
+				whole = false
+				continue
+			}
+			if err := localPath(r.Path); err != nil {
+				c.o.Logf("modelpack: %s keeps its damaged file under %s: %v", object, r.Path, err)
+				kept = append(kept, r)
+				whole = false
+				continue
+			}
+			if identity, err := replaceName(fresh, r.Path); err != nil {
+				if errors.Is(err, ErrNoRoomForName) {
+					noRoom = errors.Join(noRoom, err)
+				}
+				c.logKept(r.Path, err, "modelpack: %s keeps its damaged file under %s; the proven copy %s is used meanwhile: %v", object, r.Path, fresh.Path, err)
+				kept = append(kept, r)
+				whole = false
+				continue
+			} else {
+				c.o.Logf("modelpack: %s: the name %s leads to the proven copy %s", object, r.Path, fresh.Path)
+				kept = append(kept, Representation{Kind: KindPlain, Digest: object, Size: fresh.Size, Path: r.Path, Identity: identity})
+				removed = append(removed, r.Path)
+				if err := retireStep(); err != nil {
+					return removed, err
+				}
+			}
+			left--
+		}
+		first := names[0]
+		same, written := damagedFileAt(first.Path, first.Identity, first.Size)
+		switch {
+		case !whole:
+			kept = append(kept, first)
+			continue
+		case same && written:
+			// A program wrote into the file: its bytes stay, under a name
+			// beside the old one.
+			aside, err := moveAside(first.Path)
+			if err != nil {
+				c.logKept(first.Path, err, "modelpack: %s keeps its damaged plain file %s, which a program wrote into: %v", object, first.Path, err)
+				kept = append(kept, first)
+				continue
+			}
+			c.o.Logf("modelpack: %s: the damaged plain file %s, which a program wrote into, was kept as %s; a proven copy replaces it", object, first.Path, aside)
+			removed = append(removed, first.Path)
+			if err := retireStep(); err != nil {
+				return removed, err
+			}
+			continue
+		case !same:
+			if _, err := os.Lstat(first.Path); errors.Is(err, os.ErrNotExist) {
+				c.o.Logf("modelpack: %s: its damaged plain file %s is gone; the entry no longer names it", object, first.Path)
+				continue
+			}
+			c.o.Logf("modelpack: %s keeps the name %s: it holds another file than the damaged one recorded", object, first.Path)
+			kept = append(kept, first)
+			continue
+		}
+		if err := localPath(first.Path); err != nil {
+			c.o.Logf("modelpack: %s keeps its damaged plain file %s: %v", object, first.Path, err)
+			kept = append(kept, first)
+			continue
+		}
+		if err := removePlain(first, left); err != nil && !errors.Is(err, os.ErrNotExist) {
+			c.logKept(first.Path, err, "modelpack: %s keeps its damaged plain file %s: %v", object, first.Path, err)
+			kept = append(kept, first)
+			continue
+		}
+		c.o.Logf("modelpack: %s: the damaged plain file %s (%d bytes) was removed; a proven copy replaces it", object, first.Path, first.Size)
+		removed = append(removed, first.Path)
+		if err := retireStep(); err != nil {
+			return removed, err
+		}
+	}
+	if len(removed) == 0 && len(kept) == len(e.Representations) {
+		return nil, noRoom
+	}
+	e.Representations = kept
+	return removed, errors.Join(noRoom, c.put(e))
+}
+
+// ErrNoRoomForName is a damaged file's name that leads to it still: no
+// link to the proven copy could be made, and its volume has no room for a
+// copy.
+var ErrNoRoomForName = errors.New("modelpack: no room on the volume for a copy of the proven file under the damaged file's name")
+
+// provenHere reports that the object's span record holds the binding of
+// the file at path: a fill on this computer hashed that file's bytes to
+// the object's digest.
+func provenHere(records *modelfiles.SpanRecords, object, path string) bool {
+	if records == nil {
+		return false
+	}
+	rec, ok := records.Lookup(object)
+	if !ok {
+		return false
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	binding, err := modelfiles.FileBinding(f.Fd())
+	return err == nil && rec.Holds(binding)
+}
+
+// guardProven opens the proven file at path with writes refused
+// (openGuard) and answers it with its binding, the one its span record
+// holds. nil when it cannot be held so or is not proven through the held
+// handle.
+func guardProven(records *modelfiles.SpanRecords, object, path string) (*os.File, string) {
+	rec, ok := records.Lookup(object)
+	if !ok {
+		return nil, ""
+	}
+	f, err := openGuard(path)
+	if err != nil {
+		return nil, ""
+	}
+	binding, err := modelfiles.FileBinding(f.Fd())
+	if err != nil || !rec.Holds(binding) {
+		f.Close()
+		return nil, ""
+	}
+	return f, binding
+}
+
+// rebindProven records the binding guard has now as proven beside proof,
+// the binding it was proven under. Only names were added while guard
+// refused writes; a binding that names another file or size is not
+// recorded.
+func rebindProven(ctx context.Context, records *modelfiles.SpanRecords, object string, guard *os.File, proof string, logf func(string, ...any)) {
+	now, err := modelfiles.FileBinding(guard.Fd())
+	if err != nil || now == proof || !sameContentBinding(proof, now) {
+		return
+	}
+	rec, ok := records.Lookup(object)
+	if !ok || !rec.Holds(proof) || rec.Holds(now) {
+		return
+	}
+	rec.Bindings = append(rec.Bindings, now)
+	if err := records.Put(ctx, rec); err != nil {
+		logf("modelpack: %s: the proven copy's binding after its new names was not recorded: %v", object, err)
+	}
+}
+
+// linkName makes a new name of a file; a test replaces it.
+var linkName = os.Link
+
+// retireStep runs after each change RetireDamaged makes on disk, before
+// the catalogue entry is saved; a test stops there, as a crash does.
+var retireStep = func() error { return nil }
+
+// replaceStep runs between the two steps of replaceName; a test stops
+// there.
+var replaceStep = func() error { return nil }
+
+// replaceName makes name lead to the proven file fresh: a link to it
+// beside name, or where no link can be made (another volume, a file system
+// without links) a copy streamed beside name and proven against fresh's
+// digest while it is written; then that file renamed over name in one step
+// (renameOver), so name leads to the old file or to the new one at every
+// moment. The read-only mark of the file name led to stays on its other
+// names. A file left beside name by an earlier attempt is replaced. A
+// volume without room for the copy is ErrNoRoomForName. It answers the
+// identity of the file name now leads to.
+func replaceName(fresh Representation, name string) (string, error) {
+	beside := name + ".oa-replacing"
+	if st, err := os.Lstat(beside); err == nil {
+		// Only a file this call would have made goes: another name of the
+		// proven copy, or a copy of its bytes. Any other file there stays.
+		if !sameBytes(beside, st, fresh) {
+			return "", fmt.Errorf("%s holds another file; the damaged name stays", beside)
+		}
+		if err := layout.Unlink(beside); err != nil {
+			return "", fmt.Errorf("the file left at %s stays: %w", beside, err)
+		}
+	}
+	identity := fresh.Identity
+	if err := linkName(fresh.Path, beside); err != nil {
+		if cerr := copyBeside(fresh, beside); cerr != nil {
+			return "", fmt.Errorf("no link to the proven copy beside the name (%v), and no copy: %w", err, cerr)
+		}
+		// The copy is a file of its own; a rename keeps its identity.
+		if identity, err = identityOf(beside); err != nil {
+			//unchecked: the copy goes; the name keeps its file
+			layout.Unlink(beside)
+			return "", err
+		}
+	}
+	if err := replaceStep(); err != nil {
+		return "", err
+	}
+	// A name found empty takes the file only while it stays empty.
+	rename := renameOver
+	if _, err := os.Lstat(name); errors.Is(err, os.ErrNotExist) {
+		rename = renameAside
+	}
+	if err := rename(beside, name); err != nil {
+		//unchecked: the file beside the name goes; the name keeps its file
+		layout.Unlink(beside)
+		return "", err
+	}
+	return identity, nil
+}
+
+// sameBytes reports that the file at path, which st describes, is fresh,
+// or a regular file holding fresh's bytes.
+func sameBytes(path string, st os.FileInfo, fresh Representation) bool {
+	if !st.Mode().IsRegular() || st.Size() != fresh.Size {
+		return false
+	}
+	if same, err := fileid.SameFile(path, fresh.Path); err == nil && same {
+		return true
+	}
+	return hashedFile(path) == fresh.Digest
+}
+
+// replacedName reports that the name at path, which st describes, leads to
+// the proven copy fresh, as replaceName leaves it: a link to fresh, or a
+// copy of its bytes where no link can be made. Only a name on another
+// volume than fresh's, or on a volume that makes no link to fresh, is
+// hashed; a name beside fresh is a replaced one only as a link.
+func replacedName(path string, st os.FileInfo, fresh Representation) bool {
+	if !st.Mode().IsRegular() || st.Size() != fresh.Size {
+		return false
+	}
+	if same, err := fileid.SameFile(path, fresh.Path); err == nil && same {
+		return true
+	}
+	if id, err := identityOf(path); err == nil && volumeOf(id) == volumeOf(fresh.Identity) && linksBeside(fresh, path) {
+		return false
+	}
+	return hashedFile(path) == fresh.Digest
+}
+
+// volumeOf answers the volume field of a file identity.
+func volumeOf(identity string) string {
+	volume, _, _ := strings.Cut(identity, ":")
+	return volume
+}
+
+// linksBeside reports that a link to fresh can be made beside name: one is
+// made under name's folder and removed again.
+func linksBeside(fresh Representation, name string) bool {
+	probe := name + ".oa-linkcheck"
+	if st, err := os.Lstat(probe); err == nil {
+		if same, err := fileid.SameFile(probe, fresh.Path); err != nil || !same || !st.Mode().IsRegular() {
+			return false
+		}
+		if err := layout.Unlink(probe); err != nil {
+			return false
+		}
+	}
+	if err := linkName(fresh.Path, probe); err != nil {
+		return false
+	}
+	//unchecked: the probe is a second name of the proven copy; a later call removes it
+	layout.Unlink(probe)
+	return true
+}
+
+// hashedFile answers the digest of the file at path, "" when it cannot be
+// read; a test replaces it to count the files hashed.
+var hashedFile = func(path string) string {
+	in, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer in.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, in); err != nil {
+		return ""
+	}
+	return digestfmt.Prefix + hex.EncodeToString(h.Sum(nil))
+}
+
+// localPath refuses a name on a volume that does not report itself local;
+// a test replaces it.
+var localPath = fileid.LocalPath
+
+// roomFor refuses a volume with less room than n bytes; a test replaces it.
+var roomFor = freeSpace
+
+// copyBeside streams the proven file fresh to the new file beside, on
+// beside's volume, hashing the bytes as they are written; a copy whose
+// digest is not fresh's is removed. A volume with less room than the file
+// is ErrNoRoomForName.
+func copyBeside(fresh Representation, beside string) (err error) {
+	if err := roomFor(filepath.Dir(beside), fresh.Size); err != nil {
+		return fmt.Errorf("%w: %v", ErrNoRoomForName, err)
+	}
+	in, err := os.Open(fresh.Path)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(beside, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := out.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			//unchecked: the copy this call made goes with its error
+			os.Remove(beside)
+		}
+	}()
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), in)
+	if err != nil {
+		return err
+	}
+	if n != fresh.Size || digestfmt.Prefix+hex.EncodeToString(h.Sum(nil)) != fresh.Digest {
+		return fmt.Errorf("the copy of %s holds other bytes than its digest %s", fresh.Path, fresh.Digest)
+	}
+	return out.Sync()
+}
+
+// Damaged reports that a plain file of object is marked damaged.
+func (c *Catalogue) Damaged(object string) bool {
+	e, ok := c.Lookup(object)
+	return ok && slices.ContainsFunc(e.Representations, func(r Representation) bool { return r.Kind == KindPlain && r.Damaged })
+}
+
+// bindingHead is the first n colon-separated fields of binding; "" when it
+// has fewer.
+func bindingHead(binding string, n int) string {
+	fields := strings.SplitN(binding, ":", n+1)
+	if len(fields) < n {
+		return ""
+	}
+	return strings.Join(fields[:n], ":")
 }

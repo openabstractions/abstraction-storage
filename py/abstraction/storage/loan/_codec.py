@@ -818,13 +818,15 @@ class Refusal(ValueError):
 
 
 class _Reader:
-    __slots__ = ("buf", "pos", "depth", "limit")
+    __slots__ = ("buf", "pos", "depth", "proven", "proven_end", "limit")
 
     def __init__(self, buf):
         self.buf = buf
         self.pos = 0
         self.depth = 0
         self.limit = _DEPTH_LIMIT
+        self.proven = 0
+        self.proven_end = 0
 
     def refuse(self, word):
         return Refusal(word, self.pos)
@@ -2740,7 +2742,6 @@ def _encode_part_at(v, depth):
     _check_part(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_part(out, v, depth)
-    _decode_part_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -2775,7 +2776,6 @@ def _encode_loan_at(v, depth):
     _check_loan(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_loan(out, v, depth)
-    _decode_loan_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -2810,7 +2810,6 @@ def _encode_borrow_result_at(v, depth):
     _check_borrow_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_borrow_result(out, v, depth)
-    _decode_borrow_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -2845,7 +2844,6 @@ def _encode_return_result_at(v, depth):
     _check_return_result(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_return_result(out, v, depth)
-    _decode_return_result_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 
@@ -2880,7 +2878,6 @@ def _encode_loan_page_at(v, depth):
     _check_loan_page(v, depth, _DEPTH_LIMIT)
     out = bytearray()
     _write_loan_page(out, v, depth)
-    _decode_loan_page_at(out, depth, _DEPTH_LIMIT)
     return bytes(out)
 
 

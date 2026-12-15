@@ -39,6 +39,18 @@ func escByte(out []byte, c byte) []byte {
 	return append(out, c)
 }
 
+// reserve makes room for n more bytes, at least doubling: append grows a
+// large buffer by a quarter, and a frame of long strings would otherwise
+// leave about four times its size behind.
+func reserve(out []byte, n int) []byte {
+	if cap(out)-len(out) >= n {
+		return out
+	}
+	grown := make([]byte, len(out), 2*cap(out)+n)
+	copy(grown, out)
+	return grown
+}
+
 func num(out []byte, n int64) []byte {
 	if n == 0 {
 		return append(out, '0')
@@ -162,7 +174,7 @@ func rawmap(out []byte, m map[string]Raw, depth int) []byte {
 }
 
 func esc(out []byte, s string) []byte {
-	out = append(out, '"')
+	out = append(reserve(out, len(s)+2), '"')
 	for i := 0; i < len(s); i++ {
 		out = escByte(out, s[i])
 	}
@@ -1757,7 +1769,9 @@ type Loan struct {
 // is the read end of a pipe whose only write end the lender holds (STO-L11):
 // one cause byte, d for damaged bytes or r for a Return or a ledger end, then
 // end of file means the lender ended the loan; end of file alone means the
-// lender exited. The caller keeps ended and passes it to no other process.
+// lender exited. Before its cause, a loan with proven false carries one release
+// byte: p, proven or trusted by its bound record, or u, released unproven. The
+// caller keeps ended and passes it to no other process.
 type LendResult struct {
 	Outcome LendOutcome
 	Loan    *Loan
@@ -1870,6 +1884,7 @@ type oaLendingLendArguments struct {
 	Accepts       []Delivery
 	Devices       []DeviceHandle
 	ResourceLease string
+	GiveUpAfter   *bool
 }
 
 type oaLendingReturnArguments struct {
@@ -2728,6 +2743,18 @@ func encOALendingLendArguments(out []byte, v *oaLendingLendArguments, depth int)
 	out = esc(out, "resource_lease")
 	out = append(out, ':', ' ')
 	out = esc(out, v.ResourceLease)
+	if v.GiveUpAfter != nil {
+		out = append(out, ',')
+		out = append(out, '\n')
+		out = pad(out, depth+1)
+		out = esc(out, "give_up_after")
+		out = append(out, ':', ' ')
+		if *v.GiveUpAfter {
+			out = append(out, 't', 'r', 'u', 'e')
+		} else {
+			out = append(out, 'f', 'a', 'l', 's', 'e')
+		}
+	}
 	out = append(out, '\n')
 	out = pad(out, depth)
 	return append(out, '}')
@@ -2935,6 +2962,10 @@ type reader struct {
 	depth   int
 	limit   int
 	ceiling int
+	// proven is the max_encoded a check proved for the value that ends
+	// before provenEnd; a nested value with a limit at least as large is
+	// no larger and is not scanned again.
+	proven, provenEnd int
 }
 
 func (r *reader) depthLimit() int {
@@ -2976,33 +3007,65 @@ func (r *reader) enter() error {
 	return nil
 }
 
+// str reads a string in one copy: a string without escapes is its own
+// spelling, and one with escapes decodes into a buffer of its spelled length,
+// which no decoding exceeds.
 func (r *reader) str() (string, error) {
 	if r.at() != '"' {
 		return "", r.refuse("wrong_type")
 	}
 	r.pos++
-	var out []byte
+	start := r.pos
+	escaped, err := r.scanString()
+	if err != nil {
+		return "", err
+	}
+	end := r.pos
+	if !escaped {
+		return string(r.buf[start : end-1]), nil
+	}
+	out := make([]byte, 0, end-1-start)
+	for r.pos = start; r.pos < end-1; {
+		if r.buf[r.pos] != '\\' {
+			out = append(out, r.buf[r.pos])
+			r.pos++
+			continue
+		}
+		if out, err = r.escape(out); err != nil {
+			return "", err
+		}
+	}
+	r.pos = end
+	return string(out), nil
+}
+
+// scanString checks a string's spelling after its opening quote and moves
+// past its closing quote, allocating nothing. Escapes decode to valid UTF-8
+// and are ASCII as spelled, so the spelled bytes are valid UTF-8 exactly when
+// the decoded ones are.
+func (r *reader) scanString() (escaped bool, err error) {
+	start := r.pos
 	for {
 		if r.pos >= len(r.buf) {
-			return "", r.refuse("malformed")
+			return false, r.refuse("malformed")
 		}
 		c := r.buf[r.pos]
 		switch {
 		case c == '"':
 			r.pos++
-			if !validUTF8(out) {
-				return "", r.refuse("bad_string")
+			if !validUTF8(r.buf[start : r.pos-1]) {
+				return false, r.refuse("bad_string")
 			}
-			return string(out), nil
+			return escaped, nil
 		case c < 0x20:
-			return "", r.refuse("bad_string")
+			return false, r.refuse("bad_string")
 		case c == '\\':
-			var err error
-			if out, err = r.escape(out); err != nil {
-				return "", err
+			escaped = true
+			var scratch [4]byte
+			if _, err := r.escape(scratch[:0]); err != nil {
+				return false, err
 			}
 		default:
-			out = append(out, c)
 			r.pos++
 		}
 	}
@@ -3308,7 +3371,11 @@ func (r *reader) skipValue() error {
 // re-emits. A number is walked, never converted, so a value no host type holds
 // survives the reader that carried it.
 func (r *reader) skipString() error {
-	_, err := r.str()
+	if r.at() != '"' {
+		return r.refuse("wrong_type")
+	}
+	r.pos++
+	_, err := r.scanString()
 	return err
 }
 
@@ -3698,6 +3765,9 @@ func (c *compactEncodedCounter) check(out []byte, limit int) {
 }
 
 func (r *reader) checkEncodedSize(limit int) error {
+	if r.proven > 0 && limit >= r.proven && r.pos < r.provenEnd {
+		return nil
+	}
 	depth, quoted, escaped, count := r.depth, false, false, 0
 	for i := r.pos; i < len(r.buf); i++ {
 		if i-r.pos >= 1048576 {
@@ -3731,6 +3801,7 @@ func (r *reader) checkEncodedSize(limit int) error {
 			case '}', ']':
 				depth--
 				if depth <= r.depth {
+					r.proven, r.provenEnd = limit, i
 					return nil
 				}
 			}
@@ -5261,6 +5332,16 @@ func (r *reader) decodeOALendingLendArguments() (*oaLendingLendArguments, error)
 					return nil, err
 				}
 				v.ResourceLease = x
+			case "give_up_after":
+				if seen&64 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 64
+				x, err := r.boolean()
+				if err != nil {
+					return nil, err
+				}
+				v.GiveUpAfter = &x
 			default:
 				return nil, r.refuse("unknown_field")
 			}
@@ -6752,6 +6833,33 @@ func (c contextTransport) WriteFrame(frame []byte) error {
 	return t.WriteFrame(frame)
 }
 
+func descriptionCapabilities(description EndpointDescription, contract string) map[string]bool {
+	if description.Outcome != EndpointDescriptionOutcomeDescribed {
+		return nil
+	}
+	var selected *EndpointServiceState
+	for i := range description.Services {
+		service := &description.Services[i]
+		if service.Service != contract {
+			continue
+		}
+		if selected != nil {
+			return nil
+		}
+		selected = service
+	}
+	if selected == nil || selected.Readiness != EndpointServiceReadinessReady {
+		return nil
+	}
+	arguments := make(map[string]bool)
+	for key, value := range selected.Capabilities {
+		if value == "true" {
+			arguments[key] = true
+		}
+	}
+	return arguments
+}
+
 type Lending interface {
 	Lend(store, object, program string, accepts []Delivery, devices []DeviceHandle, resourceLease string) (LendResult, error)
 	Return(loan string) (ReturnResult, error)
@@ -6760,7 +6868,10 @@ type Lending interface {
 type LendingTransport interface {
 	FrameExchanger
 }
-type LendingClient struct{ transport LendingTransport }
+type LendingClient struct {
+	transport          LendingTransport
+	describedArguments map[string]bool
+}
 
 func NewLendingClient(t LendingTransport) *LendingClient { return &LendingClient{transport: t} }
 
@@ -6780,9 +6891,15 @@ func (d *LendingDispatcher) handler(ctx context.Context, v *oaServiceFrame) (Len
 	return d.HandlerFor(ctx), cancel
 }
 
+// WithDescription returns a client using the Describe result of its retained session.
+// A new session requires a new Describe and client.
+func (c *LendingClient) WithDescription(description EndpointDescription) *LendingClient {
+	return &LendingClient{transport: c.transport, describedArguments: descriptionCapabilities(description, "abstraction.storage/lend@2")}
+}
+
 // WithContext returns a client that sends each call under ctx.
 func (c *LendingClient) WithContext(ctx context.Context) *LendingClient {
-	return &LendingClient{transport: withContext(c.transport, ctx)}
+	return &LendingClient{transport: withContext(c.transport, ctx), describedArguments: c.describedArguments}
 }
 func (d *LendingDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
 	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
@@ -6805,6 +6922,21 @@ func (d *LendingDispatcher) RemoteMethodProfile(contract, method string) (string
 	return "local", false
 }
 func (c *LendingClient) Lend(store, object, program string, accepts []Delivery, devices []DeviceHandle, resourceLease string) (result LendResult, err error) {
+	args := oaLendingLendArguments{Store: store, Object: object, Program: program, Accepts: accepts, Devices: devices, ResourceLease: resourceLease}
+	return c.sendLend(args)
+}
+
+// LendWithGiveUpAfter requires the extension in the retained session's Describe result.
+func (c *LendingClient) LendWithGiveUpAfter(store, object, program string, accepts []Delivery, devices []DeviceHandle, resourceLease string, giveUpAfter *bool) (result LendResult, err error) {
+	if !c.describedArguments["Lend.give_up_after"] {
+		err = DispatchError("unknown_field")
+		return
+	}
+	args := oaLendingLendArguments{Store: store, Object: object, Program: program, Accepts: accepts, Devices: devices, ResourceLease: resourceLease}
+	args.GiveUpAfter = giveUpAfter
+	return c.sendLend(args)
+}
+func (c *LendingClient) sendLend(args oaLendingLendArguments) (result LendResult, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			if e, ok := p.(*Refusal); ok {
@@ -6814,7 +6946,6 @@ func (c *LendingClient) Lend(store, object, program string, accepts []Delivery, 
 			}
 		}
 	}()
-	args := oaLendingLendArguments{Store: store, Object: object, Program: program, Accepts: accepts, Devices: devices, ResourceLease: resourceLease}
 	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/lend@2", Method: "Lend", Arguments: Raw(encOALendingLendArguments(nil, &args, 1))}
 	frame := encOAServiceFrame(nil, &v, 0)
 	if _, err = servicePayload(frame); err != nil {
@@ -6959,7 +7090,7 @@ func (d *LendingDispatcher) ServiceContract() string { return "abstraction.stora
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *LendingDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:be84c1b8ffa148dbb8a34dd0454d18f8cccac700fb4ff1399aa61d18b31c72a2"
+	return "sha256:8be2dc80fd84def090163ca4da898f0879cb132df450283eafefaa7294cb9493"
 }
 func (d *LendingDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -7066,7 +7197,13 @@ func (d *LendingDispatcher) invokeLend(h Lending, args *oaLendingLendArguments) 
 		}
 	}()
 	var result LendResult
-	result, err = h.Lend(args.Store, args.Object, args.Program, args.Accepts, args.Devices, args.ResourceLease)
+	if extended, ok := h.(interface {
+		LendWithGiveUpAfter(store, object, program string, accepts []Delivery, devices []DeviceHandle, resourceLease string, _ *bool) (LendResult, error)
+	}); ok {
+		result, err = extended.LendWithGiveUpAfter(args.Store, args.Object, args.Program, args.Accepts, args.Devices, args.ResourceLease, args.GiveUpAfter)
+	} else {
+		result, err = h.Lend(args.Store, args.Object, args.Program, args.Accepts, args.Devices, args.ResourceLease)
+	}
 	if err != nil {
 		return
 	}

@@ -587,7 +587,9 @@ struct Loan {
 // is the read end of a pipe whose only write end the lender holds (STO-L11):
 // one cause byte, d for damaged bytes or r for a Return or a ledger end, then
 // end of file means the lender ended the loan; end of file alone means the
-// lender exited. The caller keeps ended and passes it to no other process.
+// lender exited. Before its cause, a loan with proven false carries one release
+// byte: p, proven or trusted by its bound record, or u, released unproven. The
+// caller keeps ended and passes it to no other process.
 struct LendResult {
     LendOutcome outcome{};
     std::optional<Loan> loan;
@@ -854,6 +856,7 @@ struct OALendingLendArguments {
     std::vector<Delivery> accepts;
     std::vector<DeviceHandle> devices;
     std::string resource_lease;
+    std::optional<bool> give_up_after;
 };
 
 struct OALendingReturnArguments {
@@ -1492,6 +1495,14 @@ inline void enc_oa_lending_lend_arguments(std::string& out, const OALendingLendA
     esc(out, "resource_lease");
     out += ": ";
     esc(out, v.resource_lease);
+    if (v.give_up_after.has_value()) {
+        out += ',';
+        out += '\n';
+        pad(out, depth + 1);
+        esc(out, "give_up_after");
+        out += ": ";
+        out += *v.give_up_after ? "true" : "false";
+    }
     out += '\n';
     pad(out, depth);
     out += '}';
@@ -1710,6 +1721,8 @@ struct Reader {
     int depth = 0;
     int limit = 0;
     int ceiling = 0;
+    // The max_encoded a check proved for the value ending before proven_end.
+    mutable std::size_t proven = 0, proven_end = 0;
     int depth_limit() const {int own=ceiling>0?ceiling:kDepthLimit;return limit>0&&limit<own?limit:own;}
 
     [[noreturn]] void refuse(const char* word) const { throw Refusal(word, pos); }
@@ -2093,6 +2106,7 @@ inline std::string write_timestamp(std::string_view s) {
 }
 
 inline void check_encoded_size(const Reader& r, std::size_t limit) {
+    if (r.proven > 0 && limit >= r.proven && r.pos < r.proven_end) return;
     auto depth = r.depth; bool quoted = false, escaped = false; std::size_t count = 0;
     for (auto i = r.pos; i < r.buf.size(); ++i) {
         if (i-r.pos >= 1048576) r.refuse("encoded_size");
@@ -2105,7 +2119,7 @@ inline void check_encoded_size(const Reader& r, std::size_t limit) {
             else if (c == '"') quoted = false;
         } else if (c == '"') quoted = true;
         else if (c == '{' || c == '[') { if (++depth > r.depth_limit()) r.refuse("depth_exceeded"); }
-        else if (c == '}' || c == ']') { if (--depth <= r.depth) return; }
+        else if (c == '}' || c == ']') { if (--depth <= r.depth) { r.proven = limit; r.proven_end = i; return; } }
     }
 }
 
@@ -2863,6 +2877,10 @@ inline OALendingLendArguments decode_oa_lending_lend_arguments(Reader& r) {
                 if (seen & 32u) r.refuse("duplicate_field");
                 seen |= 32u;
                 v.resource_lease = r.str();
+            } else if (key == "give_up_after") {
+                if (seen & 64u) r.refuse("duplicate_field");
+                seen |= 64u;
+                v.give_up_after = r.boolean();
             } else {
                 r.refuse("unknown_field");
             }
@@ -3506,12 +3524,36 @@ template<class... Services>std::string describe_endpoint_with_checks(std::string
  }catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 template<class... Services>std::string describe_endpoint(std::string_view frame,const std::string& program,const std::string& version,const Services&... services){return describe_endpoint_with_checks(frame,program,version,std::vector<EndpointProducerCheck>{},services...);}
+
+namespace detail {
+inline std::map<std::string,std::string> description_arguments(const EndpointDescription& description, std::string_view contract) {
+	if (description.outcome != EndpointDescriptionOutcome::Described) return {};
+	const EndpointServiceState* selected = nullptr;
+	for (const auto& service : description.services) {
+		if (service.service != contract) continue;
+		if (selected) return {};
+		selected = &service;
+	}
+	if (!selected || selected->readiness != EndpointServiceReadiness::Ready) return {};
+	return selected->capabilities;
+}
+inline bool description_supports(const std::map<std::string,std::string>& arguments, const std::string& member) {
+	auto capability = arguments.find(member);
+	return capability != arguments.end() && capability->second == "true";
+}
+}
 struct Lending{virtual ~Lending()=default;
 virtual LendResult lend(const std::string& store,const std::string& object,const std::string& program,const std::vector<Delivery>& accepts,const std::vector<DeviceHandle>& devices,const std::string& resource_lease)=0;
 virtual ReturnResult return_(const std::string& loan)=0;
 virtual LoanPage loans(const std::string& continuation,const std::int64_t& limit)=0;
+virtual LendResult lend_with_give_up_after(const std::string& store,const std::string& object,const std::string& program,const std::vector<Delivery>& accepts,const std::vector<DeviceHandle>& devices,const std::string& resource_lease,const std::optional<bool>&){return lend(store,object,program,accepts,devices,resource_lease);}
 };
 template<class Transport>struct LendingClient:Lending{Transport& transport_;explicit LendingClient(Transport&t):transport_(t){}
+private:
+std::map<std::string,std::string> described_arguments_;
+public:
+// with_description uses the Describe result of this retained session.
+LendingClient with_description(const EndpointDescription& description)const{LendingClient client(transport_);client.described_arguments_=detail::description_arguments(description,"abstraction.storage/lend@2");return client;}
 LendResult lend(const std::string& store,const std::string& object,const std::string& program,const std::vector<Delivery>& accepts,const std::vector<DeviceHandle>& devices,const std::string& resource_lease)override{detail::OALendingLendArguments args;
 args.store=store;
 args.object=object;
@@ -3519,10 +3561,23 @@ args.program=program;
 args.accepts=accepts;
 args.devices=devices;
 args.resource_lease=resource_lease;
+return send_lend(args);}
+LendResult lend_with_give_up_after(const std::string& store,const std::string& object,const std::string& program,const std::vector<Delivery>& accepts,const std::vector<DeviceHandle>& devices,const std::string& resource_lease,const std::optional<bool>& give_up_after)override{if(!detail::description_supports(described_arguments_,"Lend.give_up_after"))throw DispatchError("unknown_field");detail::OALendingLendArguments args;
+args.store=store;
+args.object=object;
+args.program=program;
+args.accepts=accepts;
+args.devices=devices;
+args.resource_lease=resource_lease;
+args.give_up_after=give_up_after;
+return send_lend(args);}
+private:
+LendResult send_lend(const detail::OALendingLendArguments& args){
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/lend@2";v.method="Lend";detail::enc_oa_lending_lend_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_lending_lend_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
+public:
 ReturnResult return_(const std::string& loan)override{detail::OALendingReturnArguments args;
 args.loan=loan;
 detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/lend@2";v.method="Return";detail::enc_oa_lending_return_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
@@ -3543,7 +3598,7 @@ struct LendingDispatcher:FrameWriter,FrameExchanger{Lending&handler;explicit Len
 template<class H,class=decltype(static_cast<Lending&>(*static_cast<H*>(nullptr)))>explicit LendingDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.storage/lend@2",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:be84c1b8ffa148dbb8a34dd0454d18f8cccac700fb4ff1399aa61d18b31c72a2";}
+std::string describe_service_definition_hash()const{return "sha256:8be2dc80fd84def090163ca4da898f0879cb132df450283eafefaa7294cb9493";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.storage/lend@2")throw DispatchError("unknown_service");
 if(v.method=="Lend"){
@@ -3572,7 +3627,7 @@ private:
 Raw invoke_lend(const detail::OALendingLendArguments&args){
 LendResult result{};
 try{
-result=handler.lend(args.store,args.object,args.program,args.accepts,args.devices,args.resource_lease);
+result=handler.lend_with_give_up_after(args.store,args.object,args.program,args.accepts,args.devices,args.resource_lease,args.give_up_after);
 }catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
 try{
 detail::OALendingLendResult value;

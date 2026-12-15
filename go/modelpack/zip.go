@@ -346,7 +346,7 @@ func writeZip(ctx context.Context, w io.Writer, files []ArchiveSource, rates Rat
 			if a.WeightFormat == "" {
 				continue
 			}
-			if err := records.Put(modelfiles.SpanRecord{Digest: a.Index.Digest, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
+			if err := records.Put(ctx, modelfiles.SpanRecord{Digest: a.Index.Digest, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
 				return ModelArchive{}, err
 			}
 		}
@@ -552,6 +552,10 @@ type FillOptions struct {
 	// caller that uses the base after the fill, or fills further deltas
 	// from it, keeps a loan of its own on it until it is done.
 	Base *modelfiles.Section
+	// Fed, for FillAdmitted, checks the fill beside it as its spans complete
+	// (modelfiles.FillAdmittedFed): the fill of a package never proven on
+	// this computer.
+	Fed bool
 	// Length, when above zero, is the object's length the caller counted
 	// the section's memory at: FillAdmitted refuses an index of another
 	// length (ErrNotAdmitted) before a section exists.
@@ -622,7 +626,12 @@ func FillZipWith(ctx context.Context, records *modelfiles.SpanRecords, file, dig
 		return nil, err
 	}
 	fill := func(dev FixedDevice, release func()) (*modelfiles.Section, error) {
-		return decodeFill(ctx, records.FillDecoded, a, digest, o.Workers, report, baseBytes, dev, fillLogf(o), release)
+		decoded := func(ctx context.Context, src modelfiles.Extent, digest string, decode modelfiles.FedDecoder, release func()) (*modelfiles.Section, error) {
+			return records.FillDecoded(ctx, src, digest, func(ctx context.Context, view []byte, spans []string) (func(int) func([]byte), error) {
+				return decode(ctx, view, spans, nil)
+			}, release)
+		}
+		return decodeFill(ctx, decoded, a, digest, o.Workers, report, baseBytes, dev, fillLogf(o), release)
 	}
 	dev := pickDevice(ctx, o, a.Index.Chunks, report)
 	if dev == nil {
@@ -657,8 +666,10 @@ func FillZipWith(ctx context.Context, records *modelfiles.SpanRecords, file, dig
 }
 
 // filler is a modelfiles fill through a decoder: FillDecoded, which proves
-// the bytes, or FillAdmitted, which trusts an admitted record.
-type filler func(ctx context.Context, src modelfiles.Extent, digest string, decode modelfiles.Decoder, release func()) (*modelfiles.Section, error)
+// the bytes, FillAdmitted, which trusts an admitted record, or
+// FillAdmittedFed, which checks the bytes beside the fill as the decoder
+// feeds it spans.
+type filler func(ctx context.Context, src modelfiles.Extent, digest string, decode modelfiles.FedDecoder, release func()) (*modelfiles.Section, error)
 
 // decodeFill fills archive file a, the object of digest, through fill:
 // each worker reads units through its own modelfiles.RegionReader and
@@ -670,7 +681,7 @@ func decodeFill(ctx context.Context, fill filler, a ArchiveFile, digest string, 
 	if dev != nil {
 		df = &deviceFill{dev: dev, logf: logf}
 	}
-	decode := func(ctx context.Context, view []byte, _ []string) (func(int) func([]byte), error) {
+	decode := func(ctx context.Context, view []byte, _ []string, feed *modelfiles.SpanFeed) (func(int) func([]byte), error) {
 		open := func() (readFunc, func(), error) {
 			r, err := modelfiles.OpenRegion(a.Extent)
 			if err != nil {
@@ -681,7 +692,26 @@ func decodeFill(ctx context.Context, fill filler, a ArchiveFile, digest string, 
 		}
 		patches := make([]*fixedPatch, len(a.Index.Chunks))
 		start := time.Now()
-		err := unpack(ctx, view, a.Index, a.Index.Spans, workers, false, open, patches, df, baseBytes)
+		// A fed fill passes each span's escapes and feeds the span as soon
+		// as every unit touching it is decoded; the fill's own pass then
+		// leaves those spans alone.
+		var spanDone func(int)
+		var passed []atomic.Bool
+		escapes := spanEscaper(view, a.Index.Chunks, patches)
+		if feed != nil && afterDecode == nil {
+			passed = make([]atomic.Bool, len(a.Index.Spans))
+			spanDone = func(s int) {
+				if complete := escapes(s); complete != nil {
+					span := view[int64(s)*modelfiles.ChunkSize : min(int64(s+1)*modelfiles.ChunkSize, int64(len(view)))]
+					for at := 0; at < len(span); at += escapeBlock {
+						complete(span[at:min(at+escapeBlock, len(span))])
+					}
+				}
+				passed[s].Store(true)
+				feed.Done(s)
+			}
+		}
+		err := unpackFed(ctx, view, a.Index, a.Index.Spans, workers, false, open, patches, df, baseBytes, spanDone)
 		if df != nil {
 			df.report(report)
 		}
@@ -692,7 +722,18 @@ func decodeFill(ctx context.Context, fill filler, a ArchiveFile, digest string, 
 		if beforeEscapePass != nil {
 			beforeEscapePass(patches)
 		}
-		return escapePass(view, a.Index.Chunks, patches), nil
+		if afterDecode != nil {
+			afterDecode(view)
+		}
+		if passed == nil {
+			return escapePass(view, a.Index.Chunks, patches), nil
+		}
+		return func(s int) func([]byte) {
+			if passed[s].Load() {
+				return nil
+			}
+			return escapes(s)
+		}, nil
 	}
 	s, err := fill(ctx, a.Extent, digest, decode, release)
 	if df == nil {
@@ -705,10 +746,19 @@ func decodeFill(ctx context.Context, fill filler, a ArchiveFile, digest string, 
 	return s, err
 }
 
+// afterDecode, when a test sets it, sees a fill's decoded bytes before the
+// section is sealed. While it is set, a fed fill feeds its check no span
+// during the decode: every span is fed after it, at the fill's end.
+var afterDecode func(view []byte)
+
 // beforeEscapePass, when a test sets it, sees a fill's escape patches after
 // the decode and before the hash pass; a test alters them to show the proof
 // refuses the bytes.
 var beforeEscapePass func(patches []*fixedPatch)
+
+// escapeBlock is the block a fed fill passes a span's escapes in, the size
+// of the fill's own pass.
+const escapeBlock = 256 << 10
 
 // heldRelease calls release, except while hold is set, when it only
 // records the call.

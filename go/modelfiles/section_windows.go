@@ -77,6 +77,10 @@ type Section struct {
 	records *SpanRecords
 	// proveMu runs one Prove at a time.
 	proveMu sync.Mutex
+	// fedDone, on a section FillAdmittedFed filled, is closed when its hash
+	// workers end; fed then holds what they found.
+	fedDone chan struct{}
+	fed     fedOutcome
 
 	mu     sync.Mutex
 	h      windows.Handle
@@ -175,7 +179,9 @@ func fill(ctx context.Context, src Extent, digest string, records *SpanRecords, 
 		return nil, err
 	}
 	if records != nil && !recorded {
-		if err := records.Put(SpanRecord{Digest: digest, Length: src.Length, Spans: s.chunks}); err != nil {
+		// The load returns after this write: one attempt, so a record file
+		// another program holds never delays the load.
+		if err := records.Put(context.WithoutCancel(ctx), SpanRecord{Digest: digest, Length: src.Length, Spans: s.chunks}); err != nil {
 			s.recordErr = fmt.Errorf("%w: %s: %v", ErrRecord, digest, err)
 			log.Printf("%v; the section is proven, and the next fill of this object hashes it whole again", s.recordErr)
 		}
@@ -362,7 +368,9 @@ func (r *SpanRecords) FillDecoded(ctx context.Context, src Extent, digest string
 		return nil, err
 	}
 	if !recorded {
-		if err := r.Put(SpanRecord{Digest: digest, Length: src.Length, Spans: s.chunks}); err != nil {
+		// The load returns after this write: one attempt, so a record file
+		// another program holds never delays the load.
+		if err := r.Put(context.WithoutCancel(ctx), SpanRecord{Digest: digest, Length: src.Length, Spans: s.chunks}); err != nil {
 			s.recordErr = fmt.Errorf("%w: %s: %v", ErrRecord, digest, err)
 			log.Printf("%v; the section is proven, and the next fill of this object hashes it whole again", s.recordErr)
 		}

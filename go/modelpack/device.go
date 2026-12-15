@@ -132,11 +132,12 @@ type job func(read readFunc, buf *[]byte)
 
 // run decodes f.units: helpers read each batch's units into a free buffer
 // set and check them (scanFixed), the device decodes the set, and helpers
-// copy each unit's bytes into dst and keep its patch for escapePass. Batch
+// copy each unit's bytes into dst, keep its patch for escapePass and count
+// the unit decoded (unitDone). Batch
 // b+1 is read while batch b decodes, and batch b is copied while batch b+1
 // decodes. A device error ends device use for the fill: that batch and
 // every later one are read and decoded again on the CPU (decodeUnit).
-func (f *deviceFill) run(ctx context.Context, dst []byte, units []ChunkEntry, open openFunc, helpers int, maxPacked int64, patches []*fixedPatch, fail func(error), failed *atomic.Bool) {
+func (f *deviceFill) run(ctx context.Context, dst []byte, units []ChunkEntry, open openFunc, helpers int, maxPacked int64, patches []*fixedPatch, fail func(error), failed *atomic.Bool, unitDone func(int) error) {
 	if len(f.units) == 0 {
 		return
 	}
@@ -214,6 +215,9 @@ func (f *deviceFill) run(ctx context.Context, dst []byte, units []ChunkEntry, op
 						return
 					}
 					f.cpuDone.Add(1)
+					if err := unitDone(i); err != nil {
+						fail(err)
+					}
 					return
 				}
 				slot := dst[c.Offset : c.Offset+c.Length]
@@ -227,6 +231,9 @@ func (f *deviceFill) run(ctx context.Context, dst []byte, units []ChunkEntry, op
 					patches[i] = d
 				}
 				f.devDone.Add(1)
+				if err := unitDone(i); err != nil {
+					fail(err)
+				}
 			}
 		}
 	}

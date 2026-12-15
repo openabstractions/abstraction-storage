@@ -48,8 +48,11 @@ var ErrNoStore = errors.New("modelpack: no model store")
 // are the policy's readings and the proof's power reading; nil reads the
 // machine. Workers bound a fill's decoders and a restore's. CheckSpace,
 // when set, is asked for a plain file's size on its folder's volume before
-// RestorePlain writes it. Logf defaults to log.Printf.
+// RestorePlain writes it. Logf defaults to log.Printf. Context is the
+// loader owner's lifetime: it bounds the proofs behind loads and the
+// records they write; OpenLoader refuses nil.
 type LoaderOptions struct {
+	Context    context.Context
 	Name       string
 	Profile    string
 	Device     FixedDevice
@@ -85,6 +88,9 @@ func OpenLoader(root string, o LoaderOptions) (*Loader, error) {
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("modelpack: the model store must be an absolute path")
 	}
+	if o.Context == nil {
+		return nil, errors.New("modelpack: the loader needs its owner's context, which bounds its proofs and records")
+	}
 	if o.Logf == nil {
 		o.Logf = log.Printf
 	}
@@ -115,7 +121,7 @@ func OpenLoader(root string, o LoaderOptions) (*Loader, error) {
 	if err != nil {
 		return nil, err
 	}
-	catalogue, err := OpenCatalogue(CatalogueOptions{Dir: f.Catalogue, KeepPlain: true, Logf: o.Logf})
+	catalogue, err := OpenCatalogue(CatalogueOptions{Context: o.Context, Dir: f.Catalogue, KeepPlain: true, Logf: o.Logf})
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +132,22 @@ func OpenLoader(root string, o LoaderOptions) (*Loader, error) {
 	return &Loader{o: o, records: records, admissions: admissions, catalogue: catalogue,
 		choice:     &DeviceChoice{Policy: DecodePolicyFor(o.Profile), Device: o.Device, Missing: missing, Conditions: o.Conditions, Logf: o.Logf},
 		distrusted: map[string]string{}, proving: make(chan struct{}, 1)}, nil
+}
+
+// ProvenHere reports whether package r of object was proven on this
+// computer: a fill of it was proven (FillProven), or its admission decoded
+// the whole object here and hashed it against the object's digest, as OA's
+// own pack and a decoding admission do. A vouched package, never decoded
+// here, is not.
+func (l *Loader) ProvenHere(r Representation, object string) bool {
+	if r.Damaged {
+		return false
+	}
+	if r.FillProven {
+		return true
+	}
+	a, ok := l.admissions.Lookup(r.Digest, object)
+	return ok && (a.How == AdmittedPacked || a.How == AdmittedDecoded)
 }
 
 // Catalogue is the store's catalogue, opened with KeepPlain.
@@ -169,7 +191,7 @@ func (l *Loader) Package(object string) (Representation, bool) {
 func (l *Loader) Fill(ctx context.Context, r Representation, object string, length int64, release func()) (*modelfiles.Section, FillReport, error) {
 	var report FillReport
 	s, err := FillAdmitted(ctx, l.admissions, l.records, r.Digest, object,
-		FillOptions{Workers: l.o.Workers, Choice: l.choice, Release: release, Report: &report, Length: length})
+		FillOptions{Workers: l.o.Workers, Choice: l.choice, Release: release, Report: &report, Length: length, Fed: !l.ProvenHere(r, object)})
 	return s, report, err
 }
 
@@ -199,7 +221,7 @@ func (l *Loader) ProveRegion(r Representation, object string, damaged func(error
 			l.o.Logf("%s: the proof of the region of %s in package %s waits for mains power; the next loan proves it", l.o.Name, object, r.Digest)
 			return
 		}
-		l.queue(pendingProof{r: r, object: object, damaged: damaged}, false)
+		l.queue(pendingProof{r: r, object: object, told: damagedOnly(damaged)}, false)
 		if l.claim() {
 			l.provePending()
 		}
@@ -218,9 +240,53 @@ func (l *Loader) ProveRegion(r Representation, object string, damaged func(error
 // passes it over from then on, and damaged is called with the error, so the
 // caller restarts the section's borrowers on a fill from the plain file.
 func (l *Loader) Prove(s *modelfiles.Section, r Representation, damaged func(error)) {
+	l.ProveTold(s, r, damagedOnly(damaged))
+}
+
+// ProofOutcome is how the proof of one section ended, as ProveTold tells it.
+type ProofOutcome int
+
+const (
+	// ProofProven: every byte of the section matched the object's digest.
+	ProofProven ProofOutcome = iota + 1
+	// ProofDamaged: the package holds other bytes; it is marked damaged.
+	ProofDamaged
+	// ProofDeferred: the machine runs from its battery; the next fill
+	// proves the package.
+	ProofDeferred
+	// ProofQueued: another proof was running, the section was let go, and
+	// the package is proved from disk after it. A later ProofDamaged may
+	// follow from that proof.
+	ProofQueued
+	// ProofReadFailed: a read the operating system failed proves nothing.
+	ProofReadFailed
+	// ProofStopped: the proof ended without a verdict for another reason.
+	ProofStopped
+	// ProofCopyDamaged: the section's bytes in memory differ while the
+	// package decodes from disk to the object. The package stays good, its
+	// fill stays unproven, and the section is damaged; the next fill reads
+	// the package again and is checked again.
+	ProofCopyDamaged
+)
+
+// damagedOnly is a ProveTold callback that hears ProofDamaged alone.
+func damagedOnly(damaged func(error)) func(ProofOutcome, error) {
+	return func(o ProofOutcome, err error) {
+		if o == ProofDamaged && damaged != nil {
+			damaged(err)
+		}
+	}
+}
+
+// ProveTold is Prove that tells told how the section's proof ended, once
+// for the section's own proof: ProofProven, ProofDamaged, ProofDeferred,
+// ProofQueued, ProofReadFailed or ProofStopped. After ProofQueued, the
+// proof from disk calls told again only with ProofDamaged.
+func (l *Loader) ProveTold(s *modelfiles.Section, r Representation, told func(ProofOutcome, error)) {
 	release, err := s.Hold()
 	if err != nil {
 		l.o.Logf("%s: the section of %s was freed before its proof; the next fill proves it", l.o.Name, s.Digest())
+		told(ProofStopped, err)
 		return
 	}
 	l.proofs.Add(1)
@@ -229,6 +295,11 @@ func (l *Loader) Prove(s *modelfiles.Section, r Representation, damaged func(err
 		if battery, err := l.conditions().OnBattery(); err == nil && battery {
 			release()
 			l.o.Logf("%s: the proof of %s from package %s waits for mains power; the next fill proves it", l.o.Name, s.Digest(), r.Digest)
+			told(ProofDeferred, nil)
+			return
+		}
+		if !l.ProvenHere(r, s.Digest()) {
+			l.checkFirstMeeting(s, r, release, told)
 			return
 		}
 		// No proof waits holding its section: one that finds a proof
@@ -237,24 +308,64 @@ func (l *Loader) Prove(s *modelfiles.Section, r Representation, damaged func(err
 		case l.proving <- struct{}{}:
 		default:
 			release()
-			l.queue(pendingProof{r: r, object: s.Digest(), damaged: damaged}, true)
+			told(ProofQueued, nil)
+			l.queue(pendingProof{r: r, object: s.Digest(), told: damagedOnly(func(err error) { told(ProofDamaged, err) })}, true)
 			if l.claim() {
 				l.provePending()
 			}
 			return
 		}
-		err := proveIdle(s)
+		err := proveIdle(l.o.Context, s)
 		release()
-		l.settleProof(r, s.Digest(), err, s, damaged)
+		l.settleProof(r, s.Digest(), err, s, told)
 		l.provePending()
 	}()
 }
 
+// checkFirstMeeting checks section s, filled from package r never proven on
+// this computer, on the bytes its fill placed, with no proof slot and no
+// read from disk: every span against the index and the whole object against
+// its digest (Section.Check, which answers the hash workers that ran beside
+// the fill). When
+// they match, the span record is written and the catalogue marks the fill
+// proven. When the bytes differ, the package is decoded whole from disk
+// against the object's digest before anything is marked: a package that
+// decodes to other bytes is damaged (ProofDamaged), and a package that
+// decodes to the object leaves the copy in memory as the damage
+// (ProofCopyDamaged): the span record is written, and the fill stays
+// unproven, so the next fill is checked again. release ends the caller's
+// hold on s.
+func (l *Loader) checkFirstMeeting(s *modelfiles.Section, r Representation, release func(), told func(ProofOutcome, error)) {
+	object := s.Digest()
+	err := s.Check(l.o.Context)
+	release()
+	if err == nil || !errors.Is(err, modelfiles.ErrDigest) {
+		l.settleProof(r, object, err, s, told)
+		return
+	}
+	l.o.Logf("%s: the first fill of %s from package %s differs from its index (%v); the package is decoded from disk before it is marked", l.o.Name, object, r.Digest, err)
+	a, derr := admittedFile(l.admissions, l.records, r.Digest, object)
+	if derr == nil {
+		derr = RestoreFile(l.o.Context, io.Discard, a, l.o.Workers)
+	}
+	if derr != nil {
+		l.settleProof(r, object, derr, diskProof(object), told)
+		return
+	}
+	if _, ok := l.records.Lookup(object); !ok {
+		if err := l.records.Put(l.o.Context, modelfiles.SpanRecord{Digest: object, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
+			l.o.Logf("%s: the span record of %s was not written: %v", l.o.Name, object, err)
+		}
+	}
+	l.o.Logf("%s: package %s decodes to %s from disk, and this computer's fill of it placed other bytes: a fault in the fill path; the copy is filled again and checked again", l.o.Name, r.Digest, object)
+	told(ProofCopyDamaged, err)
+}
+
 // pendingProof is a package a fill was lent from while another proof ran.
 type pendingProof struct {
-	r       Representation
-	object  string
-	damaged func(error)
+	r      Representation
+	object string
+	told   func(ProofOutcome, error)
 }
 
 // queue keeps p for the proof from disk; a package already waiting is
@@ -314,7 +425,7 @@ func (l *Loader) provePending() {
 			continue
 		}
 		err := l.proveFromDisk(next.r, next.object)
-		l.settleProof(next.r, next.object, err, diskProof(next.object), next.damaged)
+		l.settleProof(next.r, next.object, err, diskProof(next.object), next.told)
 	}
 }
 
@@ -337,11 +448,11 @@ func (l *Loader) proveFromDisk(r Representation, object string) error {
 	if err != nil {
 		return err
 	}
-	if err := RestoreFile(context.Background(), io.Discard, a, 1); err != nil {
+	if err := RestoreFile(l.o.Context, io.Discard, a, 1); err != nil {
 		return err
 	}
 	if _, ok := l.records.Lookup(object); !ok {
-		if err := l.records.Put(modelfiles.SpanRecord{Digest: object, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
+		if err := l.records.Put(l.o.Context, modelfiles.SpanRecord{Digest: object, Length: a.Index.Length, Spans: a.Index.Spans}); err != nil {
 			l.o.Logf("%s: the span record of %s was not written: %v", l.o.Name, object, err)
 		}
 	}
@@ -352,14 +463,19 @@ func (l *Loader) proveFromDisk(r Representation, object string) error {
 // or other bytes as a damaged package and its borrowers' restart. A read the
 // operating system failed (a device not ready, a volume that went away)
 // proves nothing either way: the next fill proves the package again.
-func (l *Loader) settleProof(r Representation, object string, err error, proven ProvenSection, damaged func(error)) {
+func (l *Loader) settleProof(r Representation, object string, err error, proven ProvenSection, told func(ProofOutcome, error)) {
+	if told == nil {
+		told = func(ProofOutcome, error) {}
+	}
 	switch {
 	case err != nil && osReadFailed(err):
 		l.o.Logf("%s: the proof of %s from package %s did not finish: a read failed: %v; the next fill proves it", l.o.Name, object, r.Digest, err)
+		told(ProofReadFailed, err)
 	case err == nil:
 		if _, err := l.catalogue.FillProven(r.Digest, proven); err != nil {
 			l.o.Logf("%s: the proven fill of %s from package %s is not recorded: %v", l.o.Name, object, r.Digest, err)
 		}
+		told(ProofProven, nil)
 	case errors.Is(err, modelfiles.ErrDigest) || errors.Is(err, ErrCorrupt):
 		l.mu.Lock()
 		l.distrusted[r.Digest] = err.Error()
@@ -368,11 +484,10 @@ func (l *Loader) settleProof(r Representation, object string, err error, proven 
 			l.o.Logf("%s: package %s is not marked damaged in the catalogue: %v", l.o.Name, r.Digest, err)
 		}
 		l.o.Logf("%s: %v; package %s is passed over, and the section's borrowers restart on the plain file", l.o.Name, err, r.Digest)
-		if damaged != nil {
-			damaged(err)
-		}
+		told(ProofDamaged, err)
 	default:
 		l.o.Logf("%s: the proof of %s from package %s did not finish: %v; the next fill proves it", l.o.Name, object, r.Digest, err)
+		told(ProofStopped, err)
 	}
 }
 
@@ -409,10 +524,10 @@ func (l *Loader) conditions() Conditions {
 }
 
 // proveIdle runs s's proof on a thread in the platform's background mode.
-func proveIdle(s *modelfiles.Section) error {
+func proveIdle(ctx context.Context, s *modelfiles.Section) error {
 	done := BackgroundThread()
 	defer done()
-	return s.Prove(context.Background())
+	return s.Prove(ctx)
 }
 
 // osReadFailed reports an operating system error in err's chain, as a unit

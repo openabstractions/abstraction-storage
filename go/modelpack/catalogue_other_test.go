@@ -130,11 +130,11 @@ func TestRemovePlainRelativeToItsFolder(t *testing.T) {
 // folder, as two processes hold it.
 func TestCatalogueLockOutsideWindows(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "catalogue")
-	a, err := OpenCatalogue(CatalogueOptions{Dir: dir})
+	a, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := OpenCatalogue(CatalogueOptions{Dir: dir, KeepPlain: true})
+	b, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: dir, KeepPlain: true})
 	if err != nil {
 		t.Fatal(err)
 	}

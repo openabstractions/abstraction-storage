@@ -291,7 +291,7 @@ func TestFirstFillHashesTheWholeObject(t *testing.T) {
 	// the genuine pack, which only a fill reading the record can do.
 	rec.Spans = slices.Clone(rec.Spans)
 	rec.Spans[0] = strings.Repeat("0", 64)
-	if err := recs.Put(rec); err != nil {
+	if err := recs.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := FillZip(context.Background(), recs, f.pack, f.digest, 4, nil); !errors.Is(err, modelfiles.ErrDigest) {

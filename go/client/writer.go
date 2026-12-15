@@ -105,7 +105,12 @@ func (w *Writer) Append(ctx context.Context, upload Upload, offset int64, data [
 	}
 	switch r.Outcome {
 	case api.AppendOutcomeAccepted:
-		if r.Received != offset+n || r.Received > upload.Size {
+		if r.Received != offset+n {
+			// The store accepted the bytes without moving past them: no
+			// progress this time, and a later try may work.
+			return api.AppendResult{Outcome: api.AppendOutcomeUnavailable}, nil
+		}
+		if r.Received > upload.Size {
 			return api.AppendResult{}, errors.New("storage: inconsistent append result")
 		}
 	case api.AppendOutcomeOutOfOrder, api.AppendOutcomeTooLarge:
@@ -180,6 +185,13 @@ func (w *Writer) Write(ctx context.Context, request, digest string, content io.R
 		}
 		switch appended.Outcome {
 		case api.AppendOutcomeAccepted, api.AppendOutcomeOutOfOrder:
+			// The store names the offset it holds. One past this append's
+			// own offset goes on from there. A store whose offset does not
+			// move is not working: the same bytes would go again without
+			// end, so the write ends as unavailable, to be tried later.
+			if appended.Received <= offset {
+				return Stored{}, &OutcomeError{"append", "unavailable"}
+			}
 			offset = appended.Received
 		default:
 			return Stored{}, &OutcomeError{"append", appended.Outcome.String()}

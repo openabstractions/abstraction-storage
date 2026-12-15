@@ -31,7 +31,7 @@ func TestRestorePlainOutsideWindows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err := OpenCatalogue(CatalogueOptions{Dir: f.Catalogue, Logf: t.Logf})
+	c, err := OpenCatalogue(CatalogueOptions{Context: t.Context(), Dir: f.Catalogue, Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,7 @@ func TestRestorePlainOutsideWindows(t *testing.T) {
 	if err := c.RecordAdmitted(adm, recs, a.Archive, object); err != nil {
 		t.Fatal(err)
 	}
-	l, err := OpenLoader(root, LoaderOptions{Name: "test", Logf: t.Logf})
+	l, err := OpenLoader(root, LoaderOptions{Context: t.Context(), Name: "test", Logf: t.Logf})
 	if err != nil {
 		t.Fatal(err)
 	}

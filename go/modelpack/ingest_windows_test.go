@@ -236,8 +236,14 @@ func TestPackOnIngestKeepsPlain(t *testing.T) {
 			if r.Outcome != IngestPlain || r.Err != nil || !strings.Contains(r.Why, c.reason) {
 				t.Fatalf("outcome %+v; log:\n%s", r, b.log())
 			}
-			if rec, ok := b.recs.Lookup(f.Digest); !ok || rec.Length != int64(len(c.data)) || !slices.Equal(rec.Spans, spanSums(c.data)) {
+			rec, ok := b.recs.Lookup(f.Digest)
+			if !ok || rec.Length != int64(len(c.data)) || !slices.Equal(rec.Spans, spanSums(c.data)) {
 				t.Fatal("no span record beside the plain file")
+			}
+			// The record names the file as the ingest held it, so its
+			// first load is lent as a recorded one.
+			if binding, err := pathBinding(f.Path); err != nil || !rec.Holds(binding) {
+				t.Fatalf("the record names %v, not the plain file's %q (%v)", rec.Bindings, binding, err)
 			}
 			if left := b.leftovers(t); len(left) != 0 {
 				t.Fatalf("left %v", left)
@@ -438,14 +444,14 @@ func TestPackOnIngestSurvivesAFault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gone, unmap, err := mapPinned(f.Path)
+	gone, _, unmap, err := mapPinned(f.Path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	unmap()
 	p := b.packer(t, nil)
 	expect := &modelfiles.SpanRecord{Digest: f.Digest, Length: int64(len(data))}
-	r := p.mapped(context.Background(), f, gone, expect)
+	r := p.mapped(context.Background(), f, gone, "", expect)
 	if r.Outcome != IngestFailed || !errors.Is(r.Err, errSourceFault) {
 		t.Fatalf("header read: %+v", r)
 	}
@@ -479,7 +485,7 @@ func TestPackOnIngestRefusesADigestMismatch(t *testing.T) {
 			data := bf16Model()
 			f := b.proven(t, "model.safetensors", data)
 			if recorded {
-				if err := b.recs.Put(modelfiles.SpanRecord{Digest: f.Digest, Length: int64(len(data)), Spans: spanSums(data)}); err != nil {
+				if err := b.recs.Put(t.Context(), modelfiles.SpanRecord{Digest: f.Digest, Length: int64(len(data)), Spans: spanSums(data)}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -595,4 +601,16 @@ func TestPackPolicy(t *testing.T) {
 			t.Errorf("accepted %s", bad)
 		}
 	}
+}
+
+// pathBinding is the binding of the file at path, read through a handle of
+// its own.
+func pathBinding(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	//unchecked: a read-only handle opened only for the binding
+	defer f.Close()
+	return modelfiles.FileBinding(f.Fd())
 }

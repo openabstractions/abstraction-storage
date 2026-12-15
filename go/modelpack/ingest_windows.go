@@ -3,6 +3,7 @@ package modelpack
 import (
 	"errors"
 	"fmt"
+	"os"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -11,21 +12,22 @@ import (
 // mapPinned maps path read-only through a handle that refuses other
 // writers and deleters (openPinned): until unmap, the bytes a pack hashes
 // are the bytes it encodes. A file another program holds open for writing
-// is a sharing violation (fileBusy).
-func mapPinned(path string) ([]byte, func(), error) {
+// is a sharing violation (fileBusy). It answers the pinned handle too, open
+// until unmap, for what the caller reads of the file it holds.
+func mapPinned(path string) ([]byte, *os.File, func(), error) {
 	f, err := openPinned(path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	st, err := f.Stat()
 	if err != nil || !st.Mode().IsRegular() {
 		//unchecked: a read-only handle; the stat error is returned
 		f.Close()
-		return nil, nil, fmt.Errorf("%w: %s: not a regular file (%v)", ErrCorrupt, path, err)
+		return nil, nil, nil, fmt.Errorf("%w: %s: not a regular file (%v)", ErrCorrupt, path, err)
 	}
 	size := st.Size()
 	if size == 0 {
-		return nil, func() {
+		return nil, f, func() {
 			//unchecked: a read-only handle of an empty file
 			f.Close()
 		}, nil
@@ -34,7 +36,7 @@ func mapPinned(path string) ([]byte, func(), error) {
 	if err != nil {
 		//unchecked: a read-only handle; the mapping error is returned
 		f.Close()
-		return nil, nil, fmt.Errorf("mapping %s: %w", path, err)
+		return nil, nil, nil, fmt.Errorf("mapping %s: %w", path, err)
 	}
 	addr, err := windows.MapViewOfFile(h, windows.FILE_MAP_READ, 0, 0, uintptr(size))
 	if err != nil {
@@ -42,11 +44,11 @@ func mapPinned(path string) ([]byte, func(), error) {
 		windows.CloseHandle(h)
 		//unchecked: as above
 		f.Close()
-		return nil, nil, fmt.Errorf("mapping %s: %w", path, err)
+		return nil, nil, nil, fmt.Errorf("mapping %s: %w", path, err)
 	}
 	p := *(*unsafe.Pointer)(unsafe.Pointer(&addr))
 	data := unsafe.Slice((*byte)(p), size)
-	return data, func() {
+	return data, f, func() {
 		//unchecked: releasing a read-only view; nothing was written through it
 		windows.UnmapViewOfFile(addr)
 		//unchecked: as above

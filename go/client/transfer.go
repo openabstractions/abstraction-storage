@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/openabstractions/abstraction-identity/go/budget"
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 )
 
@@ -44,8 +45,27 @@ func (c *Client) ReadVerified(ctx context.Context, digest string, w io.Writer) (
 // readFrom opens digest and copies its chunks from *offset to out, advancing
 // *offset. It returns the changed or gap outcome that interrupted the handle,
 // or "" at the end of the object.
+//
+// Reads run ahead of the writer. The number in flight starts at one and grows
+// by one each time out is ready for the next chunk before it has arrived, up
+// to the host's processor count (runtime.GOMAXPROCS), one caller's share of calls at once. Under
+// budget.Calls each call holds a slot: the first read waits for one, and a further
+// read starts only while one is free, in place of the processor count. A
+// writer slower than the reads keeps it where it is. A read the service did
+// not answer halves the number and starts again from it; at one, its error is
+// the call's. Chunks are written in order, and a short chunk restarts the
+// reads after it.
 func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out io.Writer) (string, error) {
+	slots := budget.CallsOf(ctx)
+	if slots != nil {
+		if err := slots.Take(ctx); err != nil {
+			return "", err
+		}
+	}
 	opened, err := c.Open(ctx, digest)
+	if slots != nil {
+		slots.Give()
+	}
 	if err != nil {
 		return "", err
 	}
@@ -58,11 +78,84 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 	if *offset > resource.Size {
 		return "", ErrDigestMismatch
 	}
-	for {
-		chunk, err := c.Read(ctx, resource, *offset, MaxAppendBytes)
-		if err != nil {
-			return "", err
+	type pending struct {
+		at     int64
+		done   chan struct{}
+		cancel context.CancelFunc
+		got    api.ReadResult
+		err    error
+	}
+	var ahead []*pending
+	next := *offset
+	depth := 1
+	launch := func() {
+		// A share that shrank since depth grew shrinks the window with it.
+		depth = max(1, min(depth, budget.Window(slots)))
+		for len(ahead) < depth && (next < resource.Size || next == *offset && len(ahead) == 0) {
+			if slots != nil {
+				if len(ahead) == 0 {
+					if slots.Take(ctx) != nil {
+						return
+					}
+				} else if !slots.TryTake() {
+					return
+				}
+			}
+			read, cancel := context.WithCancel(ctx)
+			p := &pending{at: next, done: make(chan struct{}), cancel: cancel}
+			go func() {
+				defer close(p.done)
+				if slots != nil {
+					defer slots.Give()
+				}
+				p.got, p.err = c.Read(read, resource, p.at, MaxAppendBytes)
+			}()
+			ahead = append(ahead, p)
+			next += MaxAppendBytes
 		}
+	}
+	drain := func() {
+		for _, p := range ahead {
+			p.cancel()
+		}
+		for _, p := range ahead {
+			<-p.done
+		}
+		ahead = nil
+	}
+	defer drain()
+	for {
+		launch()
+		if len(ahead) == 0 {
+			return "", ctx.Err()
+		}
+		p := ahead[0]
+		select {
+		case <-p.done:
+		default:
+			// The window counts reads started and not yet written, so a late
+			// first chunk never lets finished ones pile up past the share.
+			if depth < budget.Window(slots) && (slots == nil || slots.Free()) {
+				depth++
+				launch()
+			}
+			<-p.done
+		}
+		ahead[0] = nil
+		ahead = ahead[1:]
+		p.cancel()
+		if p.err != nil {
+			if depth == 1 || ctx.Err() != nil {
+				return "", p.err
+			}
+			// The service took fewer reads at once than were sent: half as
+			// many start again from the first one it did not answer.
+			depth /= 2
+			drain()
+			next = *offset
+			continue
+		}
+		chunk := p.got
 		switch chunk.Outcome {
 		case api.ReadOutcomeData:
 		case api.ReadOutcomeChanged, api.ReadOutcomeGap:
@@ -76,6 +169,11 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 		*offset += int64(len(chunk.Chunk.Data))
 		if chunk.Chunk.EOF {
 			return "", nil
+		}
+		if *offset != p.at+MaxAppendBytes {
+			// A short chunk: the reads already started name the wrong offsets.
+			drain()
+			next = *offset
 		}
 	}
 }

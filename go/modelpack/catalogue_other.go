@@ -116,3 +116,25 @@ func tryLockFolder(path string) (unlock func(), held bool, err error) {
 // inUse is false here: an open file's name is unlinked, and its readers
 // keep their bytes until they close it.
 func inUse(error) bool { return false }
+
+// renameOver renames from over to in one step.
+func renameOver(from, to string) error { return os.Rename(from, to) }
+
+// openGuard opens path for reading. A POSIX system refuses no writer.
+func openGuard(path string) (*os.File, error) { return os.Open(path) }
+
+// sameContentBinding reports that two bindings name one file of one size
+// and modification time: "posix:<dev>:<ino>:<size>:<mtime>" and the change
+// time after it may differ.
+func sameContentBinding(a, b string) bool {
+	return bindingHead(a, 5) != "" && bindingHead(a, 5) == bindingHead(b, 5)
+}
+
+// renameAside gives the file at from the name to; an existing to is never
+// replaced: the new name is a link, made only where none is.
+func renameAside(from, to string) error {
+	if err := os.Link(from, to); err != nil {
+		return err
+	}
+	return os.Remove(from)
+}

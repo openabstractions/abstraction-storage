@@ -22,7 +22,7 @@ func TestASpanRecordKeepsOneBindingPerFile(t *testing.T) {
 		t.Helper()
 		r := rec
 		r.Bindings = bindings
-		if err := records.Put(r); err != nil {
+		if err := records.Put(t.Context(), r); err != nil {
 			t.Fatal(err)
 		}
 		got, ok := records.Lookup(rec.Digest)

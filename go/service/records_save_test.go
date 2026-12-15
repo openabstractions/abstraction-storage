@@ -116,3 +116,27 @@ func TestWriterRecordsSurviveAKilledWriter(t *testing.T) {
 	next.records = records
 	next.restart(t, time.Now)
 }
+
+// A save whose state equals the file on disk writes nothing.
+func TestWriterRecordUnchangedStateWritesNothing(t *testing.T) {
+	k := newWriterCase(t, 100)
+	w := k.w
+	first, err := w.saver.offer([]byte(`{"same":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.saver.wait(w.recordStore, w.recordPath, first); err != nil {
+		t.Fatal(err)
+	}
+	before := k.recordStore.writes.Load()
+	again, err := w.saver.offer([]byte(`{"same":1}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.saver.wait(w.recordStore, w.recordPath, again); err != nil {
+		t.Fatal(err)
+	}
+	if writes := k.recordStore.writes.Load() - before; writes != 0 {
+		t.Fatalf("an unchanged state made %d record writes", writes)
+	}
+}

@@ -208,7 +208,7 @@ func (w *writers) saveUnlocking() error {
 	err = w.saver.wait(w.recordStore, w.recordPath, seq)
 	w.mu.Lock()
 	if errors.Is(err, errRecordsChanged) || errors.Is(err, cas.ErrMoved) {
-		w.fenced = true
+		w.fenceLocked()
 	}
 	return err
 }
@@ -221,6 +221,10 @@ func (w *writers) offerLocked() (uint64, error) {
 	}
 	entries := make([]recordEntry, 0, len(w.records))
 	for key, rec := range w.records {
+		// An unfinished sealed upload keeps its identity in memory only.
+		if rec.sealed && rec.stored == nil {
+			continue
+		}
 		scope, request, _ := strings.Cut(key, "\x00")
 		e := recordEntry{Scope: scope, Request: request, Digest: rec.digest, Size: rec.size, Expires: rec.expires.UnixMilli(), Native: rec.native,
 			PublishedFile: rec.publishedFile}
@@ -256,7 +260,7 @@ func (w *writers) currentLocked() bool {
 		return false
 	}
 	if !w.saver.current(current.Data) {
-		w.fenced = true
+		w.fenceLocked()
 		return false
 	}
 	return true
