@@ -1834,6 +1834,7 @@ class _CompactEncodedCounter:
             elif b == 0x22: self.quoted = True
 
 def _check_encoded_size(r, limit):
+    if r.proven and limit >= r.proven and r.pos < r.proven_end: return
     depth, quoted, escaped, count = r.depth, False, False, 0
     for i in range(r.pos, min(len(r.buf), r.pos + 1048577)):
         if i-r.pos >= 1048576: raise r.refuse("encoded_size")
@@ -1851,7 +1852,9 @@ def _check_encoded_size(r, limit):
             if depth > 64: raise r.refuse("depth_exceeded")
         elif c in (0x7d, 0x5d):
             depth -= 1
-            if depth <= r.depth: return
+            if depth <= r.depth:
+                r.proven, r.proven_end = limit, i
+                return
 
 
 def _read_part(r):
