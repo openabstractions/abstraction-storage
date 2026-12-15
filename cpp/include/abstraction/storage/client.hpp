@@ -39,46 +39,15 @@ public:
   if(digests.empty()||digests.size()>256||!std::all_of(digests.begin(),digests.end(),content_detail::digest))throw content::ServiceError("invalid_request","1 to 256 canonical SHA256 digests required");
   auto transport=make_transport();content::ContentReaderClient<ipc::FrameTransport> client(transport);return client.missing(digests);
  }
+ // The frame transport the client calls through, with its deadline,
+ // cancellation and server check; generated short calls take it.
+ ipc::FrameTransport transport()const{return make_transport();}
  content::CloseResult close(const content::Resource& r)const{
   if(!content_detail::resource(r))throw content::ServiceError("invalid_request","invalid resource");
   auto transport=make_transport();content::ContentReaderClient<ipc::FrameTransport> client(transport);return client.close(r.handle);
  }
 private:
  ipc::FrameTransport make_transport()const{return (deadline_?ipc::FrameTransport(endpoint_,*deadline_,ipc::kDefaultMaxFrame):ipc::FrameTransport(endpoint_,ipc::kNoCallLimit,ipc::kDefaultMaxFrame)).with_cancellation(cancellation_).with_server_expectation(server_);}
- std::string endpoint_;std::optional<ipc::Deadline> deadline_;ipc::CancellationToken cancellation_;
- std::optional<ipc::ServerExpectation> server_;
-};
-// Observes objects a store gains or loses. Every call is subject to the service's
-// observe policy and per-object read policy; there is no automatic retry.
-class Changes {
-public:
- explicit Changes(std::string endpoint):endpoint_(std::move(endpoint)){}
- Changes(std::string endpoint,ipc::Deadline deadline):endpoint_(std::move(endpoint)),deadline_(deadline){}
- Changes with_server_expectation(std::optional<ipc::ServerExpectation> server)const{auto copy=*this;copy.server_=std::move(server);return copy;}
- Changes with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.cancellation_=std::move(token);return copy;}
- // An empty cursor starts at the current end. gap requires rebuilding from list.
- content::ChangePage observe(const std::string& cursor,std::int64_t max_changes,std::int64_t wait_ms)const{
-  if(cursor.size()>256||max_changes<1||max_changes>256||wait_ms<0||wait_ms>30000)throw content::ServiceError("invalid_request","invalid change request");
-  auto transport=make_transport(wait_ms);content::ContentChangesClient<ipc::FrameTransport> client(transport);auto p=client.observe(cursor,max_changes,wait_ms);
-  if(p.outcome!="page"){if(!p.changes.empty()||p.next!=cursor||p.at_end)throw content::ServiceError("invalid_storage","inconsistent change refusal");return p;}
-  if(p.changes.size()>static_cast<std::size_t>(max_changes)||p.next.empty()||p.next.size()>256)throw content::ServiceError("invalid_storage","inconsistent change page");
-  std::int64_t last=0;for(const auto& c:p.changes){if(c.sequence<=last||!content_detail::digest(c.digest)||c.size<0||(c.kind!="added"&&c.kind!="removed"))throw content::ServiceError("invalid_storage","inconsistent change entry");last=c.sequence;}
-  return p;
- }
- // An empty continuation freezes a new snapshot; cursor is the change cursor at which it was taken.
- content::ListingPage list(const std::string& continuation,std::int64_t limit)const{
-  if(continuation.size()>256||limit<1||limit>256)throw content::ServiceError("invalid_request","invalid listing request");
-  auto transport=make_transport(0);content::ContentChangesClient<ipc::FrameTransport> client(transport);auto p=client.list(continuation,limit);
-  if(p.outcome!="page"){if(!p.objects.empty()||!p.continuation.empty()||!p.cursor.empty()||p.complete)throw content::ServiceError("invalid_storage","inconsistent listing refusal");return p;}
-  if(p.objects.size()>static_cast<std::size_t>(limit)||p.cursor.empty()||p.complete!=p.continuation.empty())throw content::ServiceError("invalid_storage","inconsistent listing page");
-  std::string previous;for(const auto& o:p.objects){if(!content_detail::digest(o.digest)||o.size<0||o.digest<=previous)throw content::ServiceError("invalid_storage","inconsistent listed object");previous=o.digest;}
-  return p;
- }
-private:
- ipc::FrameTransport make_transport(std::int64_t wait_ms)const{
-  auto t=deadline_?ipc::FrameTransport(endpoint_,*deadline_,ipc::kDefaultMaxFrame):ipc::FrameTransport(endpoint_,ipc::kNoCallLimit,ipc::kDefaultMaxFrame);
-  return t.with_cancellation(cancellation_).with_server_expectation(server_);
- }
  std::string endpoint_;std::optional<ipc::Deadline> deadline_;ipc::CancellationToken cancellation_;
  std::optional<ipc::ServerExpectation> server_;
 };
@@ -115,6 +84,9 @@ public:
  Writer(std::string endpoint,ipc::Deadline deadline):endpoint_(std::move(endpoint)),deadline_(deadline){}
  Writer with_server_expectation(std::optional<ipc::ServerExpectation> server)const{auto copy=*this;copy.server_=std::move(server);return copy;}
  Writer with_cancellation(ipc::CancellationToken token)const{auto copy=*this;copy.cancellation_=std::move(token);return copy;}
+ // The frame transport the writer calls through, with its deadline,
+ // cancellation and server check; generated short calls take it.
+ ipc::FrameTransport transport()const{return make_transport();}
  static std::string new_request_id(){
   std::random_device random;static const char hex[]="0123456789abcdef";std::string id;
   for(int i=0;i<32;++i)id.push_back(hex[random()&15u]);return id;

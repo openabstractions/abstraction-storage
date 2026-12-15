@@ -242,3 +242,14 @@ func (s removalSource) Observe(string, int64, int64) (api.SourcePage, error) {
 func (s removalSource) Remove(string) (api.RemoveResult, error) {
 	return api.RemoveResult{Outcome: api.RemoveOutcomeUnsupported, Holders: []api.Holder{}}, nil
 }
+
+// Recheck answers a page and hashes nothing: this store's objects were
+// hashed as they were written and are named by their digests.
+func (s removalSource) Recheck(digest, target string) (api.SourcePage, error) {
+	if !contentdigest.Valid(digest) {
+		return removalSourcePage(api.SourcePageOutcomeInvalid), nil
+	}
+	page := removalSourcePage(api.SourcePageOutcomePage)
+	page.Complete = true
+	return page, nil
+}

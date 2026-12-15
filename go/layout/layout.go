@@ -302,7 +302,7 @@ var (
 	EngineSockets = Kind{Name: "s", Limit: 107, Reserve: len("/12345678/e.sock"), Bytes: true}
 	// GPUEngines holds engines whose GPU libraries open their files without
 	// Windows long-path support; the folder holding the engine's launcher is
-	// at most 87 UTF-16 code units (thenoise.MaxEngineDirLength).
+	// at most 87 UTF-16 code units (the longest launcher folder an engine adopter measured).
 	GPUEngines = Kind{Name: "e", Limit: 87, WindowsOnly: true, child: "engines"}
 	// GPUProviderState holds the state of those providers, whose engine
 	// kernel caches are redirected into it.

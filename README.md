@@ -92,6 +92,15 @@ that do not match arrive as `client.ErrDigestMismatch` after they were
 written, so discard them.
 
 ```go
+import (
+	"bytes"
+	"fmt"
+
+	facade "github.com/openabstractions/abstraction-facade/go"
+)
+
+digest := "sha256:..." // the digest of the bytes to read
+
 reader, err := facade.Discover().ResolveStorage(ctx, facade.Requirements{})
 if err != nil {
 	return err
@@ -138,6 +147,18 @@ declared size returns `too_large` before any byte is staged
 ([Model bytes](#model-bytes)).
 
 ```go
+import (
+	"errors"
+	"fmt"
+	"os"
+
+	facade "github.com/openabstractions/abstraction-facade/go"
+	"github.com/openabstractions/abstraction-storage/go/client"
+	"github.com/openabstractions/abstraction-storage/go/digest"
+)
+
+path := "model.gguf" // the file to store
+
 writer, err := facade.Discover().ResolveStorageWriter(ctx, facade.Requirements{})
 if err != nil {
 	return err
@@ -276,6 +297,13 @@ rebuild from a fresh `Snapshot`. The service polls its provider, and a change
 made and undone between two polls is not reported.
 
 ```go
+import (
+	"fmt"
+
+	facade "github.com/openabstractions/abstraction-facade/go"
+	content "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
+)
+
 changes, err := facade.Discover().ResolveStorageChanges(ctx, facade.Requirements{})
 if err != nil {
 	return err
@@ -319,7 +347,7 @@ Model bytes live in stores the inventory lists:
 
 - **OA's model store**, store `oa-models`: OA's own model files and the
   packages its loader fills from.
-- **Other programs' stores** (Ollama, LM Studio, the Hugging Face cache),
+- **Other programs' stores** (local model servers' folders, the Hugging Face cache),
   which `inventoryd` from
   [abstraction-storage-over-local-stores](https://github.com/openabstractions/abstraction-storage-over-local-stores)
   reports by digest without copying them.
@@ -451,5 +479,6 @@ This reference records compiled receiving support; RIGHTS.json names the compila
 | `abstraction.storage/inventory.provide` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/inventory-source@1#Describe`, `abstraction.storage/inventory-source@1#Snapshot`, `abstraction.storage/inventory-source@1#Observe`, `abstraction.storage/inventory-source@1#Verify`, `abstraction.storage/inventory-source@1#Remove` | `none` | served in compiled context |
 | `abstraction.storage/inventory.read` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/inventory@1#List`, `abstraction.storage/inventory@1#ListStore`, `abstraction.storage/inventory@1#Holders`, `abstraction.storage/inventory@1#Unheld`, `abstraction.storage/inventory@1#Find` | `none` | served in compiled context |
 | `abstraction.storage/lend` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/lend@1#Lend`, `abstraction.storage/lend@1#Unlend`, `abstraction.storage/lend@1#Lends` | Legacy `exact` | served in compiled context |
+| `abstraction.storage/operator.read` | `abstraction.rights/legacy-exact-string@1` | `abstraction.storage/operator@1#List`, `abstraction.storage/operator@1#ListStore`, `abstraction.storage/operator@1#Holders`, `abstraction.storage/operator@1#Unheld`, `abstraction.storage/operator@1#Find` | `none` | served in compiled context |
 
 <!-- END GENERATED PERMISSION DEFINITIONS -->

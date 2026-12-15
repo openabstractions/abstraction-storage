@@ -22,6 +22,11 @@ const (
 	MaxInventoryRecords = 65536
 	// InventoryResource is the resource the inventory.read policy receives.
 	InventoryResource = "abstraction.storage/inventory"
+	// OperatorReadAction gates abstraction.storage/operator@1, the
+	// inventory reads that filter no record by digest.
+	OperatorReadAction = "abstraction.storage/operator.read"
+	// OperatorResource is the resource OperatorReadAction is decided on.
+	OperatorResource = "abstraction.storage/operator@1"
 )
 
 var (
@@ -69,16 +74,24 @@ type inventorySnapshot struct {
 	cursor  string
 	scope   string
 	store   string
-	expires time.Time
+	// operator marks a composition operator@1 froze; only operator@1 pages
+	// it, and operator@1 pages nothing else.
+	operator bool
+	expires  time.Time
 }
 
 // inventory composes abstraction.storage/inventory@1 from designated sources.
 // It owns freezing, paging, store acceptance and the holder rewrite the
 // contract requires; everything else is what a source supplied.
 type inventory struct {
-	mu        sync.Mutex
-	read      Policy
-	gate      Policy
+	mu   sync.Mutex
+	read Policy
+	gate Policy
+	// operatorGate authorizes operator@1; nil serves no operator@1.
+	operatorGate Policy
+	// report admits a damage report on its digest and target beside gate and
+	// read; nil admits none that way.
+	report    ReportPolicy
 	sources   Sources
 	cursor    func() string
 	snapshots map[string]*inventorySnapshot
@@ -138,6 +151,39 @@ func (h *Component) EnableInventory(gate Policy, sources Sources) error {
 	return nil
 }
 
+// EnableOperator adds abstraction.storage/operator@1 to this endpoint: the
+// inventory@1 reads over the same composition with no record filtered by
+// digest. gate authorizes each call on OperatorResource under
+// OperatorReadAction. Configure it after EnableInventory and before Serve.
+func (h *Component) EnableOperator(gate Policy) error {
+	h.lifecycle.Lock()
+	defer h.lifecycle.Unlock()
+	if h.serving || h.ctx.Err() != nil {
+		return errInventoryLate
+	}
+	if gate == nil || h.inventory == nil {
+		return errInventoryUnsupported
+	}
+	h.inventory.operatorGate = gate
+	return nil
+}
+
+// EnableDamageReports lets policy admit an inventory@1 ReportDamage call
+// that the inventory gate or content.read refuses, on its digest and
+// target. Configure it after EnableInventory and before Serve.
+func (h *Component) EnableDamageReports(policy ReportPolicy) error {
+	h.lifecycle.Lock()
+	defer h.lifecycle.Unlock()
+	if h.serving || h.ctx.Err() != nil {
+		return errInventoryLate
+	}
+	if policy == nil || h.inventory == nil {
+		return errInventoryUnsupported
+	}
+	h.inventory.report = policy
+	return nil
+}
+
 // InventoryAvailable reports whether the composition is configured and serving.
 func (h *Component) InventoryAvailable() bool {
 	h.lifecycle.Lock()
@@ -170,6 +216,8 @@ type inventoryReceiver struct {
 	scope   string
 	peer    *identity.Peer
 	ctx     context.Context
+	// operator serves operator@1: its own gate, and no record filtered.
+	operator bool
 }
 
 func inventoryRefusal(outcome api.InventoryOutcome) (api.InventoryPage, error) {
@@ -185,6 +233,9 @@ func inventoryOutcome(word string) api.InventoryOutcome {
 }
 
 func (c inventoryReceiver) authorization() string {
+	if c.operator {
+		return decide(c.ctx, c.scope, c.inventory.operatorGate, c.peer, OperatorResource)
+	}
 	return decide(c.ctx, c.scope, c.inventory.gate, c.peer, InventoryResource)
 }
 
@@ -192,6 +243,9 @@ func (c inventoryReceiver) authorization() string {
 // "unavailable" refuses the page. A record carrying no digest has nothing to
 // decide and is included.
 func (c inventoryReceiver) readable(digests []string) string {
+	if c.operator {
+		return ""
+	}
 	for _, d := range digests {
 		switch decide(c.ctx, c.scope, c.inventory.read, c.peer, d) {
 		case "":
@@ -502,7 +556,7 @@ func (c inventoryReceiver) listFrozen(store, continuation string, limit int64, c
 			return inventoryRefusal(api.InventoryOutcomeUnavailable)
 		}
 		id = token
-		i.snapshots[id] = &inventorySnapshot{stores: stores, records: records, cursor: cursor, scope: c.scope, store: store}
+		i.snapshots[id] = &inventorySnapshot{stores: stores, records: records, cursor: cursor, scope: c.scope, store: store, operator: c.operator}
 	} else {
 		envelope, ok := (cursorcodec.Codec{Separator: ":"}).Parse(continuation)
 		id = envelope.Epoch
@@ -523,7 +577,7 @@ func (c inventoryReceiver) listFrozen(store, continuation string, limit int64, c
 		i.mu.Unlock()
 		return inventoryRefusal(api.InventoryOutcomeForbidden)
 	}
-	if snap.store != store {
+	if snap.store != store || snap.operator != c.operator {
 		i.mu.Unlock()
 		return inventoryRefusal(api.InventoryOutcomeForbidden)
 	}
@@ -615,6 +669,15 @@ func (c inventoryReceiver) Holders(target string) (api.InventoryPage, error) {
 		return inventoryRefusal(api.InventoryOutcomeUnavailable)
 	}
 	out.Complete = index == len(records)
+	return c.recheck(out)
+}
+
+// recheck decides the call's gate again before a page returns: inventory.read
+// for inventory@1, operator.read for operator@1.
+func (c inventoryReceiver) recheck(out api.InventoryPage) (api.InventoryPage, error) {
+	if status := c.authorization(); status != "" {
+		return inventoryRefusal(inventoryOutcome(status))
+	}
 	return out, nil
 }
 
@@ -668,5 +731,5 @@ func (c inventoryReceiver) Find(digest string) (api.InventoryPage, error) {
 		return inventoryRefusal(api.InventoryOutcomeUnavailable)
 	}
 	out.Complete = index == len(matched)
-	return out, nil
+	return c.recheck(out)
 }

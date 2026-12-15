@@ -49,6 +49,12 @@ class Client:
         self._transport = transport
         self._client = wire.ContentReaderClient(transport)
 
+    def __getattr__(self, name):
+        """Every other content-reader@1 method, such as missing, is the generated client's."""
+        if name.startswith("_"):
+            raise AttributeError(name)
+        return getattr(self._client, name)
+
     def open(self, naming_digest):
         _require(_valid_digest(naming_digest), "canonical SHA256 digest required")
         result = self._client.open(naming_digest)
@@ -74,12 +80,6 @@ class Client:
     def close(self, value):
         _require(_valid_resource(value), "invalid resource")
         return self._client.close(value.handle)
-
-    def missing(self, digests):
-        """Which of up to 256 canonical digests the store lacks, under read rights."""
-        _require(isinstance(digests, list) and 1 <= len(digests) <= 256
-                and all(_valid_digest(d) for d in digests), "up to 256 canonical digests required")
-        return self._client.missing(digests)
 
     def copy(self, value, destination):
         """Copy a resource to destination; caller closes handle and verifies the digest.
@@ -157,72 +157,6 @@ class Client:
                 self.close(value)
             except Exception:
                 pass  # an unreleased handle expires after 30 idle seconds
-
-
-def _cursor(value):
-    return isinstance(value, str) and len(value.encode("utf-8")) <= 256
-
-
-class Changes:
-    """Objects a store gains or loses through one content-changes binding.
-
-    observe starts at the current end for an empty cursor. A gap requires
-    rebuilding state from snapshot. Calls are never retried.
-    """
-
-    def __init__(self, transport):
-        self._transport = transport
-
-    def observe(self, cursor, max_changes, wait_ms):
-        _require(_cursor(cursor) and type(max_changes) is int and 1 <= max_changes <= 256
-                and type(wait_ms) is int and 0 <= wait_ms <= 30000, "invalid change request")
-        transport = self._transport
-        if transport.deadline is None:
-            import time
-            transport = transport.with_waiting(deadline=time.monotonic() + transport.timeout + wait_ms / 1000,
-                                               cancellation=transport.cancellation)
-        page = wire.ContentChangesClient(transport).observe(cursor, max_changes, wait_ms)
-        if page.outcome != "page":
-            _require(not page.changes and page.next == cursor and not page.at_end, "inconsistent change refusal")
-            return page
-        _require(len(page.changes) <= max_changes and page.next and _cursor(page.next), "inconsistent change page")
-        last = 0
-        for change in page.changes:
-            _require(type(change.sequence) is int and change.sequence > last and _valid_digest(change.digest)
-                    and type(change.size) is int and change.size >= 0
-                    and change.kind in ("added", "removed"), "inconsistent change entry")
-            last = change.sequence
-        return page
-
-    def list(self, continuation, limit):
-        _require(_cursor(continuation) and type(limit) is int and 1 <= limit <= 256, "invalid listing request")
-        page = wire.ContentChangesClient(self._transport).list(continuation, limit)
-        if page.outcome != "page":
-            _require(not page.objects and not page.continuation and not page.cursor and not page.complete,
-                    "inconsistent listing refusal")
-            return page
-        _require(len(page.objects) <= limit and page.cursor and page.complete == (not page.continuation)
-                and _cursor(page.continuation), "inconsistent listing page")
-        previous = ""
-        for listed in page.objects:
-            _require(_valid_digest(listed.digest) and type(listed.size) is int and listed.size >= 0
-                    and listed.digest > previous, "inconsistent listed object")
-            previous = listed.digest
-        return page
-
-    def snapshot(self, limit=256):
-        """Every object of one snapshot and the cursor to observe from; refusal or gap raises OutcomeError."""
-        objects, continuation, cursor = [], "", ""
-        while True:
-            page = self.list(continuation, limit)
-            if page.outcome != "page":
-                raise OutcomeError(page.outcome)
-            _require(not cursor or page.cursor == cursor, "snapshot cursor changed between pages")
-            cursor = page.cursor
-            objects.extend(page.objects)
-            if page.complete:
-                return objects, cursor
-            continuation = page.continuation
 
 
 def _valid_request_id(value):

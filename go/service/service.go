@@ -403,6 +403,9 @@ func (h *Component) servicesFor(callCtx context.Context, caller Caller, call *li
 	}
 	if composed != nil {
 		services = append(services, &api.InventoryDispatcher{Handler: inventoryReceiver{inventory: composed, removal: removals, scope: scope, peer: peer, ctx: callCtx}})
+		if composed.operatorGate != nil {
+			services = append(services, &api.StorageOperatorDispatcher{Handler: inventoryReceiver{inventory: composed, removal: removals, scope: scope, peer: peer, ctx: callCtx, operator: true}})
+		}
 	}
 	if removals != nil {
 		receiver := removalReceiver{removal: removals, registry: h.registry, writers: writers, scope: scope, peer: peer, ctx: callCtx}

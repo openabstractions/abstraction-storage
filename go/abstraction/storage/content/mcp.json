@@ -149,6 +149,48 @@
     },
     {
       "class": "effect",
+      "contract": "abstraction.storage/inventory@1",
+      "idempotency_key": "",
+      "method": "ReportDamage",
+      "trait": "idempotent"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/operator@1",
+      "idempotency_key": "",
+      "method": "List",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/operator@1",
+      "idempotency_key": "",
+      "method": "ListStore",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/operator@1",
+      "idempotency_key": "",
+      "method": "Holders",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/operator@1",
+      "idempotency_key": "",
+      "method": "Unheld",
+      "trait": "readonly"
+    },
+    {
+      "class": "read",
+      "contract": "abstraction.storage/operator@1",
+      "idempotency_key": "",
+      "method": "Find",
+      "trait": "readonly"
+    },
+    {
+      "class": "effect",
       "contract": "abstraction.storage/content-remover@1",
       "idempotency_key": "",
       "method": "Remove",
@@ -188,6 +230,13 @@
       "idempotency_key": "",
       "method": "Verify",
       "trait": ""
+    },
+    {
+      "class": "effect",
+      "contract": "abstraction.storage/inventory-source@1",
+      "idempotency_key": "",
+      "method": "Recheck",
+      "trait": "idempotent"
     },
     {
       "class": "effect",

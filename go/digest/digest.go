@@ -2,7 +2,7 @@
 // STO-D1): "sha256:" followed by exactly 64 lowercase hexadecimal digits.
 //
 // Valid is the strict check every service boundary applies. Normalize is the
-// one lenient reader, for digests written by foreign stores (Ollama names its
+// one lenient reader, for digests written by foreign stores (one names its
 // blobs "sha256-<hex>"). Hex and File produce the strict form.
 package digest
 

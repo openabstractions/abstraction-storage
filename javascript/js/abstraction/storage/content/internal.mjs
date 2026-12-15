@@ -374,6 +374,14 @@ export const InventoryOutcome = Object.freeze({
   Unavailable: "unavailable",
 });
 
+export const DamageReportOutcome = Object.freeze({
+  Accepted: "accepted",
+  NotFound: "not_found",
+  Invalid: "invalid",
+  Forbidden: "forbidden",
+  Unavailable: "unavailable",
+});
+
 export const RemoveOutcome = Object.freeze({
   Removed: "removed",
   NotFound: "not_found",
@@ -1570,6 +1578,20 @@ function writeInventoryPage(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeDamageReport(out, v, depth) {
+    if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
+    if (v.outcome !== "accepted" && v.outcome !== "not_found" && v.outcome !== "invalid" && v.outcome !== "forbidden" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "outcome");
+  out.ascii(": ");
+  esc(out, v.outcome);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeRemoveResult(out, v, depth) {
     if (typeof v.outcome !== "string") throw new Refusal("wrong_type",0);
     if (v.outcome !== "removed" && v.outcome !== "not_found" && v.outcome !== "held" && v.outcome !== "busy" && v.outcome !== "unsupported" && v.outcome !== "forbidden" && v.outcome !== "invalid" && v.outcome !== "unavailable") { throw new Refusal("bad_enum",0); }
@@ -2195,6 +2217,116 @@ function writeOAInventoryFindArguments(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeOAInventoryReportDamageArguments(out, v, depth) {
+  { const n = ENC.encode(v.digest).length; if (n > 71) throw new Refusal("bad_value",0); }
+  { const n = ENC.encode(v.target).length; if (n > 1024) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "digest");
+  out.ascii(": ");
+  esc(out, v.digest);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "target");
+  out.ascii(": ");
+  esc(out, v.target);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorListArguments(out, v, depth) {
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "continuation");
+  out.ascii(": ");
+  esc(out, v.continuation);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "limit");
+  out.ascii(": ");
+  num(out, v.limit);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorListStoreArguments(out, v, depth) {
+  { const n = ENC.encode(v.store).length; if (n < 1 || n > 256) throw new Refusal("bad_value",0); }
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "store");
+  out.ascii(": ");
+  esc(out, v.store);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "continuation");
+  out.ascii(": ");
+  esc(out, v.continuation);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "limit");
+  out.ascii(": ");
+  num(out, v.limit);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorHoldersArguments(out, v, depth) {
+  { const n = ENC.encode(v.target).length; if (n < 1 || n > 1024) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "target");
+  out.ascii(": ");
+  esc(out, v.target);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorUnheldArguments(out, v, depth) {
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "continuation");
+  out.ascii(": ");
+  esc(out, v.continuation);
+  out.byte(0x2c);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "limit");
+  out.ascii(": ");
+  num(out, v.limit);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorFindArguments(out, v, depth) {
+  { const n = ENC.encode(v.digest).length; if (n > 135) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "digest");
+  out.ascii(": ");
+  esc(out, v.digest);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeOAContentRemoverRemoveArguments(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x0a);
@@ -2261,6 +2393,26 @@ function writeOAInventorySourceObserveArguments(out, v, depth) {
 
 function writeOAInventorySourceVerifyArguments(out, v, depth) {
   out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "target");
+  out.ascii(": ");
+  esc(out, v.target);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAInventorySourceRecheckArguments(out, v, depth) {
+  { const n = ENC.encode(v.digest).length; if (n > 71) throw new Refusal("bad_value",0); }
+  { const n = ENC.encode(v.target).length; if (n > 1024) throw new Refusal("bad_value",0); }
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "digest");
+  out.ascii(": ");
+  esc(out, v.digest);
+  out.byte(0x2c);
   out.byte(0x0a);
   pad(out, depth + 1);
   esc(out, "target");
@@ -2629,6 +2781,78 @@ function writeOAInventoryFindResult(out, v, depth) {
   out.byte(0x7d);
 }
 
+function writeOAInventoryReportDamageResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeDamageReport(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorListResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeInventoryPage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorListStoreResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeInventoryPage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorHoldersResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeInventoryPage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorUnheldResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeInventoryPage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAStorageOperatorFindResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeInventoryPage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
 function writeOAContentRemoverRemoveResult(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x0a);
@@ -2690,6 +2914,18 @@ function writeOAInventorySourceObserveResult(out, v, depth) {
 }
 
 function writeOAInventorySourceVerifyResult(out, v, depth) {
+  out.byte(0x7b);
+  out.byte(0x0a);
+  pad(out, depth + 1);
+  esc(out, "value");
+  out.ascii(": ");
+  writeSourcePage(out, v.value, depth + 1);
+  out.byte(0x0a);
+  pad(out, depth);
+  out.byte(0x7d);
+}
+
+function writeOAInventorySourceRecheckResult(out, v, depth) {
   out.byte(0x7b);
   out.byte(0x0a);
   pad(out, depth + 1);
@@ -3424,6 +3660,20 @@ export function newInventoryPage() {
   return { outcome: "", stores: [], manifests: [], objects: [], dangling: [], continuation: "", complete: false, cursor: "", graceMs: 0n, auditRetentionMs: 0n };
 }
 
+// The answer to ReportDamage. It arrives at once, before any file is read
+// again. accepted: the program that keeps the file took the report and reads
+// the file again in the background. accepted does not confirm damage. Watch
+// Find or Observe for the result. not_found: this caller may not read digest.
+// Nothing happens. invalid: digest is not sha256: followed by 64 hex digits, or
+// target is longer than 1024 bytes. Correct the call and send it again.
+// forbidden: the call carries no caller identity. Call through a connection
+// that names the caller. unavailable: no program that keeps files took the
+// report, or the permission check or inventory is down. Send the report again
+// later. No file is changed or removed for any answer.
+export function newDamageReport() {
+  return { outcome: "" };
+}
+
 // held carries the holders whose declared or verified holds prevented removal;
 // other outcomes carry none.
 export function newRemoveResult() {
@@ -3556,6 +3806,30 @@ function newOAInventoryFindArguments() {
   return { digest: "" };
 }
 
+function newOAInventoryReportDamageArguments() {
+  return { digest: "", target: "" };
+}
+
+function newOAStorageOperatorListArguments() {
+  return { continuation: "", limit: 0n };
+}
+
+function newOAStorageOperatorListStoreArguments() {
+  return { store: "", continuation: "", limit: 0n };
+}
+
+function newOAStorageOperatorHoldersArguments() {
+  return { target: "" };
+}
+
+function newOAStorageOperatorUnheldArguments() {
+  return { continuation: "", limit: 0n };
+}
+
+function newOAStorageOperatorFindArguments() {
+  return { digest: "" };
+}
+
 function newOAContentRemoverRemoveArguments() {
   return { target: "" };
 }
@@ -3578,6 +3852,10 @@ function newOAInventorySourceObserveArguments() {
 
 function newOAInventorySourceVerifyArguments() {
   return { target: "" };
+}
+
+function newOAInventorySourceRecheckArguments() {
+  return { digest: "", target: "" };
 }
 
 function newOAInventorySourceRemoveArguments() {
@@ -3680,6 +3958,30 @@ function newOAInventoryFindResult() {
   return { value: newInventoryPage() };
 }
 
+function newOAInventoryReportDamageResult() {
+  return { value: newDamageReport() };
+}
+
+function newOAStorageOperatorListResult() {
+  return { value: newInventoryPage() };
+}
+
+function newOAStorageOperatorListStoreResult() {
+  return { value: newInventoryPage() };
+}
+
+function newOAStorageOperatorHoldersResult() {
+  return { value: newInventoryPage() };
+}
+
+function newOAStorageOperatorUnheldResult() {
+  return { value: newInventoryPage() };
+}
+
+function newOAStorageOperatorFindResult() {
+  return { value: newInventoryPage() };
+}
+
 function newOAContentRemoverRemoveResult() {
   return { value: newRemoveResult() };
 }
@@ -3701,6 +4003,10 @@ function newOAInventorySourceObserveResult() {
 }
 
 function newOAInventorySourceVerifyResult() {
+  return { value: newSourcePage() };
+}
+
+function newOAInventorySourceRecheckResult() {
   return { value: newSourcePage() };
 }
 
@@ -5415,6 +5721,42 @@ function readInventoryPage(r) {
   return v;
 }
 
+function readDamageReport(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newDamageReport();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "outcome") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.outcome = r.string();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+    if (v.outcome !== "accepted" && v.outcome !== "not_found" && v.outcome !== "invalid" && v.outcome !== "forbidden" && v.outcome !== "unavailable") { throw r.refuse("bad_enum"); }
+  return v;
+}
+
 function readRemoveResult(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -6594,6 +6936,244 @@ function readOAInventoryFindArguments(r) {
   return v;
 }
 
+function readOAInventoryReportDamageArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAInventoryReportDamageArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "digest") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.digest = r.string();
+      } else if (key === "target") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.target = r.string();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 3) >>> 0) !== 3) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.digest).length; if (n > 71) throw r.refuse("bad_value"); }
+  { const n = ENC.encode(v.target).length; if (n > 1024) throw r.refuse("bad_value"); }
+  return v;
+}
+
+function readOAStorageOperatorListArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorListArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "continuation") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.continuation = r.string();
+      } else if (key === "limit") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.limit = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 3) >>> 0) !== 3) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw r.refuse("bad_value"); }
+  return v;
+}
+
+function readOAStorageOperatorListStoreArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorListStoreArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "store") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.store = r.string();
+      } else if (key === "continuation") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.continuation = r.string();
+      } else if (key === "limit") {
+        if (seen & 4) throw r.refuse("duplicate_field");
+        seen |= 4;
+        v.limit = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 7) >>> 0) !== 7) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.store).length; if (n < 1 || n > 256) throw r.refuse("bad_value"); }
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw r.refuse("bad_value"); }
+  return v;
+}
+
+function readOAStorageOperatorHoldersArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorHoldersArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "target") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.target = r.string();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.target).length; if (n < 1 || n > 1024) throw r.refuse("bad_value"); }
+  return v;
+}
+
+function readOAStorageOperatorUnheldArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorUnheldArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "continuation") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.continuation = r.string();
+      } else if (key === "limit") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.limit = r.integer(-9223372036854775808n, 9223372036854775807n);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 3) >>> 0) !== 3) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.continuation).length; if (n > 256) throw r.refuse("bad_value"); }
+  return v;
+}
+
+function readOAStorageOperatorFindArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorFindArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "digest") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.digest = r.string();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.digest).length; if (n > 135) throw r.refuse("bad_value"); }
+  return v;
+}
+
 function readOAContentRemoverRemoveArguments(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -6805,6 +7385,47 @@ function readOAInventorySourceVerifyArguments(r) {
   r.pos++;
   r.depth--;
   if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAInventorySourceRecheckArguments(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAInventorySourceRecheckArguments();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "digest") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.digest = r.string();
+      } else if (key === "target") {
+        if (seen & 2) throw r.refuse("duplicate_field");
+        seen |= 2;
+        v.target = r.string();
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 3) >>> 0) !== 3) throw r.refuse("missing_field");
+  { const n = ENC.encode(v.digest).length; if (n > 71) throw r.refuse("bad_value"); }
+  { const n = ENC.encode(v.target).length; if (n > 1024) throw r.refuse("bad_value"); }
   return v;
 }
 
@@ -7719,6 +8340,216 @@ function readOAInventoryFindResult(r) {
   return v;
 }
 
+function readOAInventoryReportDamageResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAInventoryReportDamageResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readDamageReport(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAStorageOperatorListResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorListResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readInventoryPage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAStorageOperatorListStoreResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorListStoreResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readInventoryPage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAStorageOperatorHoldersResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorHoldersResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readInventoryPage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAStorageOperatorUnheldResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorUnheldResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readInventoryPage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
+function readOAStorageOperatorFindResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAStorageOperatorFindResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readInventoryPage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
 function readOAContentRemoverRemoveResult(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -7929,6 +8760,41 @@ function readOAInventorySourceVerifyResult(r) {
   return v;
 }
 
+function readOAInventorySourceRecheckResult(r) {
+  if (r.at() !== 0x7b) throw r.refuse("wrong_type");
+  r.enter();
+  r.pos++;
+  const v = newOAInventorySourceRecheckResult();
+  let seen = 0;
+  r.ws();
+  if (r.at() !== 0x7d) {
+    for (;;) {
+      r.ws();
+      if (r.at() !== 0x22) throw r.refuse("malformed");
+      const key = r.string();
+      r.ws();
+      if (r.at() !== 0x3a) throw r.refuse("malformed");
+      r.pos++;
+      r.ws();
+      if (key === "value") {
+        if (seen & 1) throw r.refuse("duplicate_field");
+        seen |= 1;
+        v.value = readSourcePage(r);
+      } else {
+        throw r.refuse("unknown_field");
+      }
+      r.ws();
+      if (r.at() !== 0x2c) break;
+      r.pos++;
+    }
+  }
+  if (r.at() !== 0x7d) throw r.refuse("malformed");
+  r.pos++;
+  r.depth--;
+  if (((seen & 1) >>> 0) !== 1) throw r.refuse("missing_field");
+  return v;
+}
+
 function readOAInventorySourceRemoveResult(r) {
   if (r.at() !== 0x7b) throw r.refuse("wrong_type");
   r.enter();
@@ -8010,6 +8876,7 @@ const JSON_RECORDS = Object.freeze({
   ManifestHolders: [writeManifestHolders, readManifestHolders],
   ObjectHolders: [writeObjectHolders, readObjectHolders],
   InventoryPage: [writeInventoryPage, readInventoryPage],
+  DamageReport: [writeDamageReport, readDamageReport],
   RemoveResult: [writeRemoveResult, readRemoveResult],
   ApplicationUsage: [writeApplicationUsage, readApplicationUsage],
   StoreUsage: [writeStoreUsage, readStoreUsage],
@@ -8105,6 +8972,54 @@ function _serviceCheck(kind, value, depth = 0) {
   if (!valid) throw new Refusal("wrong_type", 0);
 }
 
+export class ListRestart extends Error {
+  constructor(service, method) { super(`${service} ${method}: the list restarts after a gap`); this.name = "ListRestart"; this.service = service; this.method = method; }
+}
+export class ListRefusal extends Error {
+  constructor(service, method, outcome, page) { super(`${service} ${method}: list refused: ${outcome}`); this.name = "ListRefusal"; this.service = service; this.method = method; this.outcome = outcome; this.page = page; }
+}
+class _ListItems {
+  // A follower (follow true) reads an observation: pages answers whose outcome
+  // is in pages from cursor, never ends by itself, keeps a repeated cursor and
+  // asks again after a call's error.
+  constructor(read, service, method, pages, items, next, end, cursor = "", gap = "gap", follow = false) {
+    this._read = read; this._service = service; this._method = method; this._pages = pages; this._itemsName = items; this._next = next; this._end = end;
+    this._gap = gap; this._follow = follow;
+    this._cursor = cursor; this._held = false; this._items = []; this._at = 0; this._last = false; this._done = false; this._tail = Promise.resolve();
+    this._restarted = false; this._stalled = null;
+  }
+  [Symbol.asyncIterator]() { return this; }
+  next() { const step = this._tail.then(() => this._step()); this._tail = step.catch(() => {}); return step; }
+  async return() { this._done = true; return { done: true, value: undefined }; }
+  async _step() {
+    for (;;) {
+      if (this._at < this._items.length) { this._held = true; return { done: false, value: this._items[this._at++] }; }
+      if (this._done || this._last) { this._done = true; return { done: true, value: undefined }; }
+      if (this._stalled !== null) { this._done = true; throw new ListRefusal(this._service, this._method, "stalled", this._stalled); }
+      let page;
+      try { page = await this._read(this._cursor); } catch (e) { this._done = !this._follow; throw e; }
+      if (page.outcome === this._gap) {
+        if (this._restarted) { this._done = true; throw new ListRefusal(this._service, this._method, "stalled", page); }
+        this._restarted = true; this._cursor = "";
+        if (this._held) { this._held = false; throw new ListRestart(this._service, this._method); }
+        continue;
+      }
+      if (!this._pages.includes(page.outcome)) { this._done = true; throw new ListRefusal(this._service, this._method, page.outcome, page); }
+      const asked = this._cursor;
+      this._items = this._itemsName === null ? [page] : page[this._itemsName]; this._at = 0; this._cursor = page[this._next]; this._restarted = false;
+      this._last = !this._follow && (this._cursor === "" || (this._end !== null && page[this._end] === true));
+      if (!this._follow && !this._last && this._cursor === asked) this._stalled = page;
+    }
+  }
+}
+async function _listAll(items) {
+  let out = [];
+  for (;;) {
+    try { for await (const item of items) out.push(item); return out; }
+    catch (e) { if (!(e instanceof ListRestart)) throw e; out = []; }
+  }
+}
+
 const _serviceRecords = Object.create(null);
 _serviceRecords["Resource"] = [["handle","string","never"],["digest","string","never"],["size","i64","never"],["verification","string","never"],];
 _serviceRecords["OpenResult"] = [["outcome","string","never"],["resource","Resource","absent"],];
@@ -8142,6 +9057,7 @@ _serviceRecords["PublishResult"] = [["outcome","string","never"],["manifest","Ma
 _serviceRecords["ManifestHolders"] = [["manifest","Manifest","never"],["holds","list<Hold>","never"],];
 _serviceRecords["ObjectHolders"] = [["object","Object","never"],["store","string","never"],["holds","list<Hold>","never"],];
 _serviceRecords["InventoryPage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],["graceMs","i64","never"],["auditRetentionMs","i64","never"],];
+_serviceRecords["DamageReport"] = [["outcome","string","never"],];
 _serviceRecords["RemoveResult"] = [["outcome","string","never"],["holders","list<Holder>","never"],];
 _serviceRecords["ApplicationUsage"] = [["holder","Holder","never"],["bytes","i64","never"],["count","i64","never"],];
 _serviceRecords["StoreUsage"] = [["free","i64","never"],["floor","i64","never"],["applications","list<ApplicationUsage>","never"],["unattributed","i64","never"],["budget","i64","absent"],];
@@ -8170,12 +9086,19 @@ _serviceRecords["OAInventoryListStoreArguments"] = [["store","string","never"],[
 _serviceRecords["OAInventoryHoldersArguments"] = [["target","string","never"],];
 _serviceRecords["OAInventoryUnheldArguments"] = [["continuation","string","never"],["limit","i64","never"],];
 _serviceRecords["OAInventoryFindArguments"] = [["digest","string","never"],];
+_serviceRecords["OAInventoryReportDamageArguments"] = [["digest","string","never"],["target","string","never"],];
+_serviceRecords["OAStorageOperatorListArguments"] = [["continuation","string","never"],["limit","i64","never"],];
+_serviceRecords["OAStorageOperatorListStoreArguments"] = [["store","string","never"],["continuation","string","never"],["limit","i64","never"],];
+_serviceRecords["OAStorageOperatorHoldersArguments"] = [["target","string","never"],];
+_serviceRecords["OAStorageOperatorUnheldArguments"] = [["continuation","string","never"],["limit","i64","never"],];
+_serviceRecords["OAStorageOperatorFindArguments"] = [["digest","string","never"],];
 _serviceRecords["OAContentRemoverRemoveArguments"] = [["target","string","never"],];
 _serviceRecords["OAContentRemoverUsageArguments"] = [];
 _serviceRecords["OAInventorySourceDescribeArguments"] = [];
 _serviceRecords["OAInventorySourceSnapshotArguments"] = [["continuation","string","never"],["limit","i64","never"],];
 _serviceRecords["OAInventorySourceObserveArguments"] = [["cursor","string","never"],["maxChanges","i64","never"],["waitMs","i64","never"],];
 _serviceRecords["OAInventorySourceVerifyArguments"] = [["target","string","never"],];
+_serviceRecords["OAInventorySourceRecheckArguments"] = [["digest","string","never"],["target","string","never"],];
 _serviceRecords["OAInventorySourceRemoveArguments"] = [["target","string","never"],];
 _serviceRecords["OAServiceFrame"] = [["version","i32","never"],["service","string","never"],["method","string","never"],["arguments","json","never"],["timeoutMs","i64","absent"],];
 _serviceRecords["OAServiceReply"] = [["version","i32","never"],["service","string","never"],["method","string","never"],["ok","bool","never"],["payload","json","never"],];
@@ -8201,12 +9124,19 @@ _serviceRecords["OAInventoryListStoreResult"] = [["value","InventoryPage","never
 _serviceRecords["OAInventoryHoldersResult"] = [["value","InventoryPage","never"],];
 _serviceRecords["OAInventoryUnheldResult"] = [["value","InventoryPage","never"],];
 _serviceRecords["OAInventoryFindResult"] = [["value","InventoryPage","never"],];
+_serviceRecords["OAInventoryReportDamageResult"] = [["value","DamageReport","never"],];
+_serviceRecords["OAStorageOperatorListResult"] = [["value","InventoryPage","never"],];
+_serviceRecords["OAStorageOperatorListStoreResult"] = [["value","InventoryPage","never"],];
+_serviceRecords["OAStorageOperatorHoldersResult"] = [["value","InventoryPage","never"],];
+_serviceRecords["OAStorageOperatorUnheldResult"] = [["value","InventoryPage","never"],];
+_serviceRecords["OAStorageOperatorFindResult"] = [["value","InventoryPage","never"],];
 _serviceRecords["OAContentRemoverRemoveResult"] = [["value","RemoveResult","never"],];
 _serviceRecords["OAContentRemoverUsageResult"] = [["value","StoreUsageResult","never"],];
 _serviceRecords["OAInventorySourceDescribeResult"] = [["value","SourceDescription","never"],];
 _serviceRecords["OAInventorySourceSnapshotResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceObserveResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceVerifyResult"] = [["value","SourcePage","never"],];
+_serviceRecords["OAInventorySourceRecheckResult"] = [["value","SourcePage","never"],];
 _serviceRecords["OAInventorySourceRemoveResult"] = [["value","RemoveResult","never"],];
 
 function _serviceRequest(service, method, argumentsBytes, timeoutMs) {
@@ -8215,19 +9145,44 @@ function _serviceRequest(service, method, argumentsBytes, timeoutMs) {
   },0);
 }
 
-// The frame is encoded once. Its arguments were checked before encoding;
-// the receiver decodes them.
+// identity's ipc_client_max_frame: no client binding sends a larger request in
+// one frame, and a request in parts never carries timeout_ms.
+const _serviceClientMaxFrame = 2097152;
+let _serviceTimed;
+// The bytes the depth-zero writer puts in place of a request's closing LF and }
+// when it carries timeout_ms, up to the value, and the closing bytes. The
+// writer puts timeout_ms last and ends it with 0, LF, and }.
+function _serviceTimedParts() {
+  if (_serviceTimed === undefined) {
+    const empty = new TextEncoder().encode("{}");
+    const plain = _serviceRequest("a.b/c@1", "M", empty);
+    const timed = _serviceRequest("a.b/c@1", "M", empty, 0n);
+    const cut = plain.length - 2, at = timed.length - 3;
+    let same = cut >= 0 && plain[cut] === 0x0a && plain[cut+1] === 0x7d &&
+      timed[at] === 0x30 && timed[at+1] === 0x0a && timed[at+2] === 0x7d;
+    for (let i = 0; same && i < cut; i++) same = plain[i] === timed[i];
+    if (!same) throw new Refusal("malformed", Math.max(0,at));
+    _serviceTimed = [timed.slice(cut, at), timed.slice(at+1)];
+  }
+  return _serviceTimed;
+}
+// The frame is encoded once and is the frame that is sent. Its arguments were
+// checked before encoding; the receiver decodes them. A transport that reads
+// timeout_ms gets the timed form only for a request that fits one frame.
 function _serviceExchange(transport, service, method, argumentsBytes) {
   const frame = _serviceRequest(service, method, argumentsBytes);
   const timedExchange = transport.exchangeFrameTimed;
   if (typeof timedExchange !== "function") return transport.exchangeFrame(frame);
-  const timed = _serviceRequest(service, method, argumentsBytes, 0n);
-  // The generated depth-zero writer ends its last member with 0, LF, and }.
-  const at = timed.length - 3;
-  if (timed[at] !== 0x30 || timed[at+1] !== 0x0a || timed[at+2] !== 0x7d) {
-    throw new Refusal("malformed", Math.max(0,at));
-  }
-  return timedExchange.call(transport, frame, timed.subarray(0,at), timed.subarray(at+1));
+  const [insert, tail] = _serviceTimedParts();
+  const max = transport.maxFrame;
+  const limit = Number.isInteger(max) && max > 0 && max <= _serviceClientMaxFrame ? max : _serviceClientMaxFrame;
+  if (frame.length + insert.length + 10 > limit) return transport.exchangeFrame(frame);
+  const cut = frame.length - tail.length;
+  if (cut < 0 || frame[cut] !== tail[0] || frame[cut+1] !== tail[1]) throw new Refusal("malformed", Math.max(0,cut));
+  const head = new Uint8Array(cut + insert.length);
+  head.set(frame.subarray(0,cut));
+  head.set(insert, cut);
+  return timedExchange.call(transport, frame, head, tail);
 }
 function _serviceResponse(frame, service, method) {
   if (!(frame instanceof Uint8Array)) throw new TypeError("transport frame must be Uint8Array");
@@ -8242,8 +9197,18 @@ function _serviceResponse(frame, service, method) {
   return reply.payload;
 }
 
+// The transport with its own time limit widened by waitMs, the time the
+// receiver may hold this call's reply, when it offers withCallWait as a facade
+// Binding does; any other transport is unchanged.
+function _withCallWait(transport, waitMs) {
+  const widen = transport?.withCallWait;
+  return typeof widen === "function" && waitMs > 0 ? widen.call(transport, waitMs) : transport;
+}
+
 export class ContentReaderClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async open(digest) {
     const _args = newOAContentReaderOpenArguments();
@@ -8301,6 +9266,8 @@ export const ContentReaderService = Object.freeze({wireName:"abstraction.storage
 
 export class ContentWriterClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async begin(request, digest, size) {
     const _args = newOAContentWriterBeginArguments();
@@ -8367,6 +9334,8 @@ export const ContentWriterService = Object.freeze({wireName:"abstraction.storage
 
 export class ContentChangesClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async observe(cursor, maxChanges, waitMs) {
     const _args = newOAContentChangesObserveArguments();
@@ -8375,7 +9344,7 @@ export class ContentChangesClient {
     _args.waitMs = waitMs;
     _serviceCheck("OAContentChangesObserveArguments", _args);
     const _payload = _serviceEncode(writeOAContentChangesObserveArguments, _args, 1);
-    const _frame = await _serviceExchange(this._transport, "abstraction.storage/content-changes@1", "Observe", _payload);
+    const _frame = await _serviceExchange(_withCallWait(this._transport, waitMs), "abstraction.storage/content-changes@1", "Observe", _payload);
     const _reply = _serviceResponse(_frame, "abstraction.storage/content-changes@1", "Observe");
     const _result = _serviceDecode(readOAContentChangesObserveResult, _reply, 1);
     return _result.value;
@@ -8392,11 +9361,33 @@ export class ContentChangesClient {
     const _result = _serviceDecode(readOAContentChangesListResult, _reply, 1);
     return _result.value;
   }
+  // listPages gives every page of List whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  listPages(limit) { return new _ListItems((_listCursor) => this.list(_listCursor, limit), "abstraction.storage/content-changes@1", "List", ["page"], null, "continuation", "complete"); }
+  // listItems gives the items of every page of List in order, from the first page.
+  // It holds one page. A gap before any item starts the list again silently.
+  // A gap after items reports ListRestart, and the next step gives the list again
+  // from its first item: drop what this reading gave. Another outcome ends the list
+  // with ListRefusal, and a call's error ends it unchanged. A page whose next cursor
+  // is the one just asked for, or a gap directly after a restart, ends it with
+  // ListRefusal "stalled". The client's deadline and cancel apply; the helper adds
+  // no time and no limit.
+  listItems(limit) { return new _ListItems((_listCursor) => this.list(_listCursor, limit), "abstraction.storage/content-changes@1", "List", ["page"], "objects", "continuation", "complete"); }
+  // listAll returns every item of one complete reading of List. A gap discards
+  // what it read and starts again.
+  async listAll(limit) { return _listAll(this.listItems(limit)); }
 }
 export const ContentChangesService = Object.freeze({wireName:"abstraction.storage/content-changes@1",Client:ContentChangesClient});
 
 export class HoldsClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async hold(request, target, purpose, lifetime, leaseMs) {
     const _args = newOAHoldsHoldArguments();
@@ -8440,6 +9431,8 @@ export const HoldsService = Object.freeze({wireName:"abstraction.storage/holds@1
 
 export class ManifestsClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async describe(id) {
     const _args = newOAManifestsDescribeArguments();
@@ -8468,6 +9461,8 @@ export const ManifestsService = Object.freeze({wireName:"abstraction.storage/man
 
 export class InventoryClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async list(continuation, limit) {
     const _args = newOAInventoryListArguments();
@@ -8480,6 +9475,14 @@ export class InventoryClient {
     const _result = _serviceDecode(readOAInventoryListResult, _reply, 1);
     return _result.value;
   }
+  // listPages gives every page of List whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  listPages(limit) { return new _ListItems((_listCursor) => this.list(_listCursor, limit), "abstraction.storage/inventory@1", "List", ["page"], null, "continuation", "complete"); }
 
   async listStore(store, continuation, limit) {
     const _args = newOAInventoryListStoreArguments();
@@ -8493,6 +9496,14 @@ export class InventoryClient {
     const _result = _serviceDecode(readOAInventoryListStoreResult, _reply, 1);
     return _result.value;
   }
+  // listStorePages gives every page of ListStore whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  listStorePages(store, limit) { return new _ListItems((_listCursor) => this.listStore(store, _listCursor, limit), "abstraction.storage/inventory@1", "ListStore", ["page"], null, "continuation", "complete"); }
 
   async holders(target) {
     const _args = newOAInventoryHoldersArguments();
@@ -8516,6 +9527,14 @@ export class InventoryClient {
     const _result = _serviceDecode(readOAInventoryUnheldResult, _reply, 1);
     return _result.value;
   }
+  // unheldPages gives every page of Unheld whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  unheldPages(limit) { return new _ListItems((_listCursor) => this.unheld(_listCursor, limit), "abstraction.storage/inventory@1", "Unheld", ["page"], null, "continuation", "complete"); }
 
   async find(digest) {
     const _args = newOAInventoryFindArguments();
@@ -8527,11 +9546,107 @@ export class InventoryClient {
     const _result = _serviceDecode(readOAInventoryFindResult, _reply, 1);
     return _result.value;
   }
+
+  async reportDamage(digest, target) {
+    const _args = newOAInventoryReportDamageArguments();
+    _args.digest = digest;
+    _args.target = target;
+    _serviceCheck("OAInventoryReportDamageArguments", _args);
+    const _payload = _serviceEncode(writeOAInventoryReportDamageArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/inventory@1", "ReportDamage", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory@1", "ReportDamage");
+    const _result = _serviceDecode(readOAInventoryReportDamageResult, _reply, 1);
+    return _result.value;
+  }
 }
 export const InventoryService = Object.freeze({wireName:"abstraction.storage/inventory@1",Client:InventoryClient});
 
+export class StorageOperatorClient {
+  constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
+
+  async list(continuation, limit) {
+    const _args = newOAStorageOperatorListArguments();
+    _args.continuation = continuation;
+    _args.limit = limit;
+    _serviceCheck("OAStorageOperatorListArguments", _args);
+    const _payload = _serviceEncode(writeOAStorageOperatorListArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/operator@1", "List", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/operator@1", "List");
+    const _result = _serviceDecode(readOAStorageOperatorListResult, _reply, 1);
+    return _result.value;
+  }
+  // listPages gives every page of List whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  listPages(limit) { return new _ListItems((_listCursor) => this.list(_listCursor, limit), "abstraction.storage/operator@1", "List", ["page"], null, "continuation", "complete"); }
+
+  async listStore(store, continuation, limit) {
+    const _args = newOAStorageOperatorListStoreArguments();
+    _args.store = store;
+    _args.continuation = continuation;
+    _args.limit = limit;
+    _serviceCheck("OAStorageOperatorListStoreArguments", _args);
+    const _payload = _serviceEncode(writeOAStorageOperatorListStoreArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/operator@1", "ListStore", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/operator@1", "ListStore");
+    const _result = _serviceDecode(readOAStorageOperatorListStoreResult, _reply, 1);
+    return _result.value;
+  }
+  // listStorePages gives every page of ListStore whole, in order, from the first page.
+  // A gap before any page starts the list again silently. A gap after pages reports
+  // ListRestart, and the next step gives the list again from its first page: drop
+  // what this reading gave. Another outcome ends the list with ListRefusal, and a
+  // call's error ends it unchanged. A page whose next cursor is the one just asked
+  // for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+  // The client's deadline and cancel apply; the helper adds no time and no limit.
+  listStorePages(store, limit) { return new _ListItems((_listCursor) => this.listStore(store, _listCursor, limit), "abstraction.storage/operator@1", "ListStore", ["page"], null, "continuation", "complete"); }
+
+  async holders(target) {
+    const _args = newOAStorageOperatorHoldersArguments();
+    _args.target = target;
+    _serviceCheck("OAStorageOperatorHoldersArguments", _args);
+    const _payload = _serviceEncode(writeOAStorageOperatorHoldersArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/operator@1", "Holders", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/operator@1", "Holders");
+    const _result = _serviceDecode(readOAStorageOperatorHoldersResult, _reply, 1);
+    return _result.value;
+  }
+
+  async unheld(continuation, limit) {
+    const _args = newOAStorageOperatorUnheldArguments();
+    _args.continuation = continuation;
+    _args.limit = limit;
+    _serviceCheck("OAStorageOperatorUnheldArguments", _args);
+    const _payload = _serviceEncode(writeOAStorageOperatorUnheldArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/operator@1", "Unheld", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/operator@1", "Unheld");
+    const _result = _serviceDecode(readOAStorageOperatorUnheldResult, _reply, 1);
+    return _result.value;
+  }
+
+  async find(digest) {
+    const _args = newOAStorageOperatorFindArguments();
+    _args.digest = digest;
+    _serviceCheck("OAStorageOperatorFindArguments", _args);
+    const _payload = _serviceEncode(writeOAStorageOperatorFindArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/operator@1", "Find", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/operator@1", "Find");
+    const _result = _serviceDecode(readOAStorageOperatorFindResult, _reply, 1);
+    return _result.value;
+  }
+}
+export const StorageOperatorService = Object.freeze({wireName:"abstraction.storage/operator@1",Client:StorageOperatorClient});
+
 export class ContentRemoverClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async remove(target) {
     const _args = newOAContentRemoverRemoveArguments();
@@ -8559,6 +9674,8 @@ export const ContentRemoverService = Object.freeze({wireName:"abstraction.storag
 
 export class InventorySourceClient {
   constructor(transport) { this._transport = transport; }
+  /** The frame transport the client calls through, the one its constructor received. */
+  get transport() { return this._transport; }
 
   async describe() {
     const _args = newOAInventorySourceDescribeArguments();
@@ -8589,7 +9706,7 @@ export class InventorySourceClient {
     _args.waitMs = waitMs;
     _serviceCheck("OAInventorySourceObserveArguments", _args);
     const _payload = _serviceEncode(writeOAInventorySourceObserveArguments, _args, 1);
-    const _frame = await _serviceExchange(this._transport, "abstraction.storage/inventory-source@1", "Observe", _payload);
+    const _frame = await _serviceExchange(_withCallWait(this._transport, waitMs), "abstraction.storage/inventory-source@1", "Observe", _payload);
     const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Observe");
     const _result = _serviceDecode(readOAInventorySourceObserveResult, _reply, 1);
     return _result.value;
@@ -8603,6 +9720,18 @@ export class InventorySourceClient {
     const _frame = await _serviceExchange(this._transport, "abstraction.storage/inventory-source@1", "Verify", _payload);
     const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Verify");
     const _result = _serviceDecode(readOAInventorySourceVerifyResult, _reply, 1);
+    return _result.value;
+  }
+
+  async recheck(digest, target) {
+    const _args = newOAInventorySourceRecheckArguments();
+    _args.digest = digest;
+    _args.target = target;
+    _serviceCheck("OAInventorySourceRecheckArguments", _args);
+    const _payload = _serviceEncode(writeOAInventorySourceRecheckArguments, _args, 1);
+    const _frame = await _serviceExchange(this._transport, "abstraction.storage/inventory-source@1", "Recheck", _payload);
+    const _reply = _serviceResponse(_frame, "abstraction.storage/inventory-source@1", "Recheck");
+    const _result = _serviceDecode(readOAInventorySourceRecheckResult, _reply, 1);
     return _result.value;
   }
 
@@ -8680,6 +9809,15 @@ export async function resolveStorageInventory(machine, options = {}) {
   return new InventoryClient(binding);
 }
 
+/** The contract identity resolveStorageOperator requests. */
+export const storageOperatorContract = "abstraction.storage/operator@1";
+/** Bind abstraction.storage/operator@1 through a facade Machine. The person's view of everything this computer's storage inventory composes, for the operator programs installed with the runtime. */
+export async function resolveStorageOperator(machine, options = {}) {
+  const {guarantees = [], scope = 'any'} = options;
+  const binding = await machine.resolveService(storageOperatorContract, {guarantees, scope});
+  return new StorageOperatorClient(binding);
+}
+
 /** The contract identity resolveStorageRemover requests. */
 export const storageRemoverContract = "abstraction.storage/content-remover@1";
 /** Bind abstraction.storage/content-remover@1 through a facade Machine. */
@@ -8735,6 +9873,7 @@ _namedRecords["PublishResult"] = [["outcome","string","never"],["manifest","Mani
 _namedRecords["ManifestHolders"] = [["manifest","Manifest","never"],["holds","list<Hold>","never"],];
 _namedRecords["ObjectHolders"] = [["object","Object","never"],["store","string","never"],["holds","list<Hold>","never"],];
 _namedRecords["InventoryPage"] = [["outcome","string","never"],["stores","list<Store>","never"],["manifests","list<ManifestHolders>","never"],["objects","list<ObjectHolders>","never"],["dangling","list<Dangling>","never"],["continuation","string","never"],["complete","bool","never"],["cursor","string","never"],["graceMs","i64","never"],["auditRetentionMs","i64","never"],];
+_namedRecords["DamageReport"] = [["outcome","string","never"],];
 _namedRecords["RemoveResult"] = [["outcome","string","never"],["holders","list<Holder>","never"],];
 _namedRecords["ApplicationUsage"] = [["holder","Holder","never"],["bytes","i64","never"],["count","i64","never"],];
 _namedRecords["StoreUsage"] = [["free","i64","never"],["floor","i64","never"],["applications","list<ApplicationUsage>","never"],["unattributed","i64","never"],["budget","i64","absent"],];
@@ -8923,6 +10062,10 @@ export function checkObjectHolders(v, depth = 0, limit = DEPTH_LIMIT) {
 
 export function checkInventoryPage(v, depth = 0, limit = DEPTH_LIMIT) {
   _namedCheck("InventoryPage", v, depth, Math.min(limit, DEPTH_LIMIT));
+}
+
+export function checkDamageReport(v, depth = 0, limit = DEPTH_LIMIT) {
+  _namedCheck("DamageReport", v, depth, Math.min(limit, DEPTH_LIMIT));
 }
 
 export function checkRemoveResult(v, depth = 0, limit = DEPTH_LIMIT) {
@@ -10206,6 +11349,41 @@ export function encodeInventoryPage(v) {
 
 export function decodeInventoryPage(data) {
   const [v, n] = decodeInventoryPageAt(data, 0, DEPTH_LIMIT);
+  const r = new Reader(data);
+  r.pos = n;
+  r.ws();
+  if (r.pos !== r.buf.length) throw r.refuse("trailing_bytes");
+  return v;
+}
+
+export function decodeDamageReportAt(data, depth, limit) {
+  const r = new Reader(data);
+  if (depth < 0 || limit < 1) throw r.refuse("depth_exceeded");
+  r.depth = depth;
+  r.limit = Math.min(limit, DEPTH_LIMIT);
+  r.ws();
+  const v = readDamageReport(r);
+  return [v, r.pos];
+}
+
+export function encodeDamageReportAt(v, depth) {
+  if (depth < 0 || depth >= DEPTH_LIMIT) throw new Refusal("depth_exceeded", 0);
+  checkDamageReport(v, depth, DEPTH_LIMIT);
+  const out = new Out();
+  writeDamageReport(out, v, depth);
+  return out.bytes();
+}
+
+export function encodeDamageReport(v) {
+  const bytes = encodeDamageReportAt(v, 0);
+  const out = new Uint8Array(bytes.length + 1);
+  out.set(bytes);
+  out[bytes.length] = 0x0a;
+  return out;
+}
+
+export function decodeDamageReport(data) {
+  const [v, n] = decodeDamageReportAt(data, 0, DEPTH_LIMIT);
   const r = new Reader(data);
   r.pos = n;
   r.ws();

@@ -188,6 +188,7 @@ func (c *Catalogue) Remove(ctx context.Context, object string, matches func(Cata
 				}
 			}
 		}
+		c.dropLinkchecks(live)
 		left := len(live)
 		for i, r := range live {
 			if err := removePlain(r, left); err != nil && !errors.Is(err, os.ErrNotExist) {

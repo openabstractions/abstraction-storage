@@ -2931,6 +2931,123 @@ func (v InventoryOutcome) Known() bool {
 	return ok
 }
 
+// DamageReportOutcome is a closed vocabulary. Its numeric values are private implementation
+// tags; String and ParseDamageReportOutcome preserve the exact wire words.
+type DamageReportOutcome uint32
+
+const (
+	DamageReportOutcomeAccepted    DamageReportOutcome = 1
+	DamageReportOutcomeNotFound    DamageReportOutcome = 2
+	DamageReportOutcomeInvalid     DamageReportOutcome = 3
+	DamageReportOutcomeForbidden   DamageReportOutcome = 4
+	DamageReportOutcomeUnavailable DamageReportOutcome = 5
+)
+
+// String returns v's exact wire word, or the empty string for an invalid value.
+func (v DamageReportOutcome) String() string {
+	word, _ := v.WireName()
+	return word
+}
+
+// WireName returns v's exact wire word and whether v names a member.
+func (v DamageReportOutcome) WireName() (string, bool) {
+	switch v {
+	case DamageReportOutcomeAccepted:
+		return "accepted", true
+	case DamageReportOutcomeNotFound:
+		return "not_found", true
+	case DamageReportOutcomeInvalid:
+		return "invalid", true
+	case DamageReportOutcomeForbidden:
+		return "forbidden", true
+	case DamageReportOutcomeUnavailable:
+		return "unavailable", true
+	}
+	return "", false
+}
+
+// ParseDamageReportOutcome returns the member named by an exact wire word.
+func ParseDamageReportOutcome(word string) (DamageReportOutcome, bool) {
+	switch word {
+	case "accepted":
+		return DamageReportOutcomeAccepted, true
+	case "not_found":
+		return DamageReportOutcomeNotFound, true
+	case "invalid":
+		return DamageReportOutcomeInvalid, true
+	case "forbidden":
+		return DamageReportOutcomeForbidden, true
+	case "unavailable":
+		return DamageReportOutcomeUnavailable, true
+	}
+	return DamageReportOutcome(0), false
+}
+
+// MarshalText preserves the member's exact wire word for standard text users,
+// including JSON object keys. Invalid and zero values are refused.
+func (v DamageReportOutcome) MarshalText() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return []byte(word), nil
+}
+
+// UnmarshalText accepts an exact wire word and refuses unknown text.
+func (v *DamageReportOutcome) UnmarshalText(text []byte) error {
+	word, ok := ParseDamageReportOutcome(string(text))
+	if !ok {
+		return &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	*v = word
+	return nil
+}
+
+// MarshalJSON keeps closed vocabularies as JSON strings rather than their
+// private numeric implementation tags.
+func (v DamageReportOutcome) MarshalJSON() ([]byte, error) {
+	word, ok := v.WireName()
+	if !ok {
+		return nil, &Refusal{Word: "bad_enum", Offset: 0}
+	}
+	return esc(nil, word), nil
+}
+
+// UnmarshalJSON accepts only an exact JSON string member. Numbers, null and
+// unknown strings are refused by the same codec rules as generated records.
+func (v *DamageReportOutcome) UnmarshalJSON(data []byte) error {
+	r := reader{buf: data}
+	r.ws()
+	word, err := r.str()
+	if err != nil {
+		return err
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		return r.refuse("trailing_bytes")
+	}
+	parsed, ok := ParseDamageReportOutcome(word)
+	if !ok {
+		return r.refuse("bad_enum")
+	}
+	*v = parsed
+	return nil
+}
+
+// DamageReportOutcomeValues returns every member of DamageReportOutcome in declaration order, in a new slice.
+func DamageReportOutcomeValues() []DamageReportOutcome {
+	return []DamageReportOutcome{DamageReportOutcomeAccepted, DamageReportOutcomeNotFound, DamageReportOutcomeInvalid, DamageReportOutcomeForbidden, DamageReportOutcomeUnavailable}
+}
+
+// IsKnown reports whether v is a declared member of DamageReportOutcome.
+func (v DamageReportOutcome) IsKnown() bool { return v.Known() }
+
+// Known reports whether v is a member of DamageReportOutcome.
+func (v DamageReportOutcome) Known() bool {
+	_, ok := v.WireName()
+	return ok
+}
+
 // RemoveOutcome is a closed vocabulary. Its numeric values are private implementation
 // tags; String and ParseRemoveOutcome preserve the exact wire words.
 type RemoveOutcome uint32
@@ -4527,6 +4644,20 @@ type InventoryPage struct {
 	AuditRetentionMs int64
 }
 
+// The answer to ReportDamage. It arrives at once, before any file is read
+// again. accepted: the program that keeps the file took the report and reads
+// the file again in the background. accepted does not confirm damage. Watch
+// Find or Observe for the result. not_found: this caller may not read digest.
+// Nothing happens. invalid: digest is not sha256: followed by 64 hex digits, or
+// target is longer than 1024 bytes. Correct the call and send it again.
+// forbidden: the call carries no caller identity. Call through a connection
+// that names the caller. unavailable: no program that keeps files took the
+// report, or the permission check or inventory is down. Send the report again
+// later. No file is changed or removed for any answer.
+type DamageReport struct {
+	Outcome DamageReportOutcome
+}
+
 // held carries the holders whose declared or verified holds prevented removal;
 // other outcomes carry none.
 type RemoveResult struct {
@@ -4777,6 +4908,35 @@ type oaInventoryFindArguments struct {
 	Digest string
 }
 
+type oaInventoryReportDamageArguments struct {
+	Digest string
+	Target string
+}
+
+type oaStorageOperatorListArguments struct {
+	Continuation string
+	Limit        int64
+}
+
+type oaStorageOperatorListStoreArguments struct {
+	Store        string
+	Continuation string
+	Limit        int64
+}
+
+type oaStorageOperatorHoldersArguments struct {
+	Target string
+}
+
+type oaStorageOperatorUnheldArguments struct {
+	Continuation string
+	Limit        int64
+}
+
+type oaStorageOperatorFindArguments struct {
+	Digest string
+}
+
 type oaContentRemoverRemoveArguments struct {
 	Target string
 }
@@ -4799,6 +4959,11 @@ type oaInventorySourceObserveArguments struct {
 }
 
 type oaInventorySourceVerifyArguments struct {
+	Target string
+}
+
+type oaInventorySourceRecheckArguments struct {
+	Digest string
 	Target string
 }
 
@@ -4912,6 +5077,30 @@ type oaInventoryFindResult struct {
 	Value InventoryPage
 }
 
+type oaInventoryReportDamageResult struct {
+	Value DamageReport
+}
+
+type oaStorageOperatorListResult struct {
+	Value InventoryPage
+}
+
+type oaStorageOperatorListStoreResult struct {
+	Value InventoryPage
+}
+
+type oaStorageOperatorHoldersResult struct {
+	Value InventoryPage
+}
+
+type oaStorageOperatorUnheldResult struct {
+	Value InventoryPage
+}
+
+type oaStorageOperatorFindResult struct {
+	Value InventoryPage
+}
+
 type oaContentRemoverRemoveResult struct {
 	Value RemoveResult
 }
@@ -4933,6 +5122,10 @@ type oaInventorySourceObserveResult struct {
 }
 
 type oaInventorySourceVerifyResult struct {
+	Value SourcePage
+}
+
+type oaInventorySourceRecheckResult struct {
 	Value SourcePage
 }
 
@@ -6140,6 +6333,21 @@ func encInventoryPage(out []byte, v *InventoryPage, depth int) []byte {
 	return append(out, '}')
 }
 
+func encDamageReport(out []byte, v *DamageReport, depth int) []byte {
+	if !(v.Outcome).Known() {
+		panic(&Refusal{Word: "bad_enum", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "outcome")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Outcome.String())
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encRemoveResult(out []byte, v *RemoveResult, depth int) []byte {
 	if !(v.Outcome).Known() {
 		panic(&Refusal{Word: "bad_enum", Offset: 0})
@@ -7145,6 +7353,132 @@ func encOAInventoryFindArguments(out []byte, v *oaInventoryFindArguments, depth 
 	return append(out, '}')
 }
 
+func encOAInventoryReportDamageArguments(out []byte, v *oaInventoryReportDamageArguments, depth int) []byte {
+	if n := len(v.Digest); n > 71 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Target); n > 1024 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "digest")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Digest)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "target")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Target)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorListArguments(out []byte, v *oaStorageOperatorListArguments, depth int) []byte {
+	if n := len(v.Continuation); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "continuation")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Continuation)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "limit")
+	out = append(out, ':', ' ')
+	out = num(out, v.Limit)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorListStoreArguments(out []byte, v *oaStorageOperatorListStoreArguments, depth int) []byte {
+	if n := len(v.Store); n < 1 || n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Continuation); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "store")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Store)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "continuation")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Continuation)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "limit")
+	out = append(out, ':', ' ')
+	out = num(out, v.Limit)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorHoldersArguments(out []byte, v *oaStorageOperatorHoldersArguments, depth int) []byte {
+	if n := len(v.Target); n < 1 || n > 1024 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "target")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Target)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorUnheldArguments(out []byte, v *oaStorageOperatorUnheldArguments, depth int) []byte {
+	if n := len(v.Continuation); n > 256 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "continuation")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Continuation)
+	out = append(out, ',')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "limit")
+	out = append(out, ':', ' ')
+	out = num(out, v.Limit)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorFindArguments(out []byte, v *oaStorageOperatorFindArguments, depth int) []byte {
+	if n := len(v.Digest); n > 135 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "digest")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Digest)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAContentRemoverRemoveArguments(out []byte, v *oaContentRemoverRemoveArguments, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
@@ -7211,6 +7545,30 @@ func encOAInventorySourceObserveArguments(out []byte, v *oaInventorySourceObserv
 
 func encOAInventorySourceVerifyArguments(out []byte, v *oaInventorySourceVerifyArguments, depth int) []byte {
 	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "target")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Target)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAInventorySourceRecheckArguments(out []byte, v *oaInventorySourceRecheckArguments, depth int) []byte {
+	if n := len(v.Digest); n > 71 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	if n := len(v.Target); n > 1024 {
+		panic(&Refusal{Word: "bad_value", Offset: 0})
+	}
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "digest")
+	out = append(out, ':', ' ')
+	out = esc(out, v.Digest)
+	out = append(out, ',')
 	out = append(out, '\n')
 	out = pad(out, depth+1)
 	out = esc(out, "target")
@@ -7593,6 +7951,78 @@ func encOAInventoryFindResult(out []byte, v *oaInventoryFindResult, depth int) [
 	return append(out, '}')
 }
 
+func encOAInventoryReportDamageResult(out []byte, v *oaInventoryReportDamageResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encDamageReport(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorListResult(out []byte, v *oaStorageOperatorListResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encInventoryPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorListStoreResult(out []byte, v *oaStorageOperatorListStoreResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encInventoryPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorHoldersResult(out []byte, v *oaStorageOperatorHoldersResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encInventoryPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorUnheldResult(out []byte, v *oaStorageOperatorUnheldResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encInventoryPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAStorageOperatorFindResult(out []byte, v *oaStorageOperatorFindResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encInventoryPage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
 func encOAContentRemoverRemoveResult(out []byte, v *oaContentRemoverRemoveResult, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
@@ -7654,6 +8084,18 @@ func encOAInventorySourceObserveResult(out []byte, v *oaInventorySourceObserveRe
 }
 
 func encOAInventorySourceVerifyResult(out []byte, v *oaInventorySourceVerifyResult, depth int) []byte {
+	out = append(out, '{')
+	out = append(out, '\n')
+	out = pad(out, depth+1)
+	out = esc(out, "value")
+	out = append(out, ':', ' ')
+	out = encSourcePage(out, &v.Value, depth+1)
+	out = append(out, '\n')
+	out = pad(out, depth)
+	return append(out, '}')
+}
+
+func encOAInventorySourceRecheckResult(out []byte, v *oaInventorySourceRecheckResult, depth int) []byte {
 	out = append(out, '{')
 	out = append(out, '\n')
 	out = pad(out, depth+1)
@@ -11906,6 +12348,72 @@ func (r *reader) decodeInventoryPage() (*InventoryPage, error) {
 	return v, nil
 }
 
+func (r *reader) decodeDamageReport() (*DamageReport, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &DamageReport{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "outcome":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				word, ok := ParseDamageReportOutcome(x)
+				if !ok {
+					return nil, r.refuse("bad_enum")
+				}
+				v.Outcome = word
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	if !(v.Outcome).Known() {
+		return nil, r.refuse("bad_enum")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeRemoveResult() (*RemoveResult, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -14775,6 +15283,434 @@ func (r *reader) decodeOAInventoryFindArguments() (*oaInventoryFindArguments, er
 	return v, nil
 }
 
+func (r *reader) decodeOAInventoryReportDamageArguments() (*oaInventoryReportDamageArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaInventoryReportDamageArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "digest":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Digest = x
+			case "target":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Target = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Digest); n > 71 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Target); n > 1024 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorListArguments() (*oaStorageOperatorListArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorListArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "continuation":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Continuation = x
+			case "limit":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Limit = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Continuation); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorListStoreArguments() (*oaStorageOperatorListStoreArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorListStoreArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "store":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Store = x
+			case "continuation":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Continuation = x
+			case "limit":
+				if seen&4 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 4
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Limit = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&7 != 7 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Store); n < 1 || n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Continuation); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorHoldersArguments() (*oaStorageOperatorHoldersArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorHoldersArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "target":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Target = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Target); n < 1 || n > 1024 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorUnheldArguments() (*oaStorageOperatorUnheldArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorUnheldArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "continuation":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Continuation = x
+			case "limit":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.integer(-9223372036854775808, 9223372036854775807)
+				if err != nil {
+					return nil, err
+				}
+				v.Limit = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Continuation); n > 256 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorFindArguments() (*oaStorageOperatorFindArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorFindArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "digest":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Digest = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Digest); n > 135 {
+		return nil, r.refuse("bad_value")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAContentRemoverRemoveArguments() (*oaContentRemoverRemoveArguments, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -15109,6 +16045,81 @@ func (r *reader) decodeOAInventorySourceVerifyArguments() (*oaInventorySourceVer
 	r.depth--
 	if seen&1 != 1 {
 		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAInventorySourceRecheckArguments() (*oaInventorySourceRecheckArguments, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaInventorySourceRecheckArguments{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "digest":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Digest = x
+			case "target":
+				if seen&2 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 2
+				x, err := r.str()
+				if err != nil {
+					return nil, err
+				}
+				v.Target = x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&3 != 3 {
+		return nil, r.refuse("missing_field")
+	}
+	if n := len(v.Digest); n > 71 {
+		return nil, r.refuse("bad_value")
+	}
+	if n := len(v.Target); n > 1024 {
+		return nil, r.refuse("bad_value")
 	}
 	return v, nil
 }
@@ -16688,6 +17699,360 @@ func (r *reader) decodeOAInventoryFindResult() (*oaInventoryFindResult, error) {
 	return v, nil
 }
 
+func (r *reader) decodeOAInventoryReportDamageResult() (*oaInventoryReportDamageResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaInventoryReportDamageResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeDamageReport()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorListResult() (*oaStorageOperatorListResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorListResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeInventoryPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorListStoreResult() (*oaStorageOperatorListStoreResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorListStoreResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeInventoryPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorHoldersResult() (*oaStorageOperatorHoldersResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorHoldersResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeInventoryPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorUnheldResult() (*oaStorageOperatorUnheldResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorUnheldResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeInventoryPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAStorageOperatorFindResult() (*oaStorageOperatorFindResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaStorageOperatorFindResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeInventoryPage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
 func (r *reader) decodeOAContentRemoverRemoveResult() (*oaContentRemoverRemoveResult, error) {
 	if r.at() != '{' {
 		return nil, r.refuse("wrong_type")
@@ -16992,6 +18357,65 @@ func (r *reader) decodeOAInventorySourceVerifyResult() (*oaInventorySourceVerify
 	}
 	r.pos++
 	v := &oaInventorySourceVerifyResult{}
+	var seen uint32
+	r.ws()
+	if r.at() != '}' {
+		for {
+			r.ws()
+			if r.at() != '"' {
+				return nil, r.refuse("malformed")
+			}
+			key, err := r.str()
+			if err != nil {
+				return nil, err
+			}
+			r.ws()
+			if r.at() != ':' {
+				return nil, r.refuse("malformed")
+			}
+			r.pos++
+			r.ws()
+			switch key {
+			case "value":
+				if seen&1 != 0 {
+					return nil, r.refuse("duplicate_field")
+				}
+				seen |= 1
+				x, err := r.decodeSourcePage()
+				if err != nil {
+					return nil, err
+				}
+				v.Value = *x
+			default:
+				return nil, r.refuse("unknown_field")
+			}
+			r.ws()
+			if r.at() != ',' {
+				break
+			}
+			r.pos++
+		}
+	}
+	if r.at() != '}' {
+		return nil, r.refuse("malformed")
+	}
+	r.pos++
+	r.depth--
+	if seen&1 != 1 {
+		return nil, r.refuse("missing_field")
+	}
+	return v, nil
+}
+
+func (r *reader) decodeOAInventorySourceRecheckResult() (*oaInventorySourceRecheckResult, error) {
+	if r.at() != '{' {
+		return nil, r.refuse("wrong_type")
+	}
+	if err := r.enter(); err != nil {
+		return nil, err
+	}
+	r.pos++
+	v := &oaInventorySourceRecheckResult{}
 	var seen uint32
 	r.ws()
 	if r.at() != '}' {
@@ -17381,6 +18805,13 @@ func ToJSON(v any) (out []byte, err error) {
 			return nil, &Refusal{Word: "wrong_type"}
 		}
 		return encInventoryPage(nil, v, 0), nil
+	case DamageReport:
+		return encDamageReport(nil, &v, 0), nil
+	case *DamageReport:
+		if v == nil {
+			return nil, &Refusal{Word: "wrong_type"}
+		}
+		return encDamageReport(nil, v, 0), nil
 	case RemoveResult:
 		return encRemoveResult(nil, &v, 0), nil
 	case *RemoveResult:
@@ -17970,6 +19401,20 @@ func FromJSON(data []byte, v any) error {
 			return &Refusal{Word: "wrong_type"}
 		}
 		x, err := r.decodeInventoryPage()
+		if err != nil {
+			return err
+		}
+		r.ws()
+		if r.pos < len(r.buf) {
+			return r.refuse("trailing_bytes")
+		}
+		*p = *x
+		return nil
+	case *DamageReport:
+		if p == nil {
+			return &Refusal{Word: "wrong_type"}
+		}
+		x, err := r.decodeDamageReport()
 		if err != nil {
 			return err
 		}
@@ -18857,6 +20302,41 @@ func (c contextTransport) WriteFrame(frame []byte) error {
 		return DispatchError("wrong_mode")
 	}
 	return t.WriteFrame(frame)
+}
+
+// withCallWait is t with its own time limit widened by wait, the time the
+// receiver may hold this call's reply: a transport offering WithCallWait, as
+// listen.FrameClient does, gains the wait; any other is unchanged, and the
+// caller's context deadline stays the whole budget.
+func withCallWait(t interface{}, wait time.Duration) interface{} {
+	if w, ok := t.(interface{ WithCallWait(time.Duration) any }); ok && wait > 0 {
+		return w.WithCallWait(wait)
+	}
+	return t
+}
+func (c contextTransport) WithCallWait(wait time.Duration) any {
+	return contextTransport{transport: withCallWait(c.transport, wait), ctx: c.ctx}
+}
+
+// ListRestart is a list helper's report of a gap after it gave items: the next
+// step reads the list again from its first item. Drop what this reading gave.
+type ListRestart struct{ Service, Method string }
+
+func (e *ListRestart) Error() string {
+	return e.Service + " " + e.Method + ": the list restarts after a gap"
+}
+
+// ListRefusal ends a list helper when a page answers Outcome, which is neither
+// the list's page word nor gap, or "stalled": a page whose next cursor is the
+// one just asked for, or a gap directly after a restart. Page is that page
+// record.
+type ListRefusal struct {
+	Service, Method, Outcome string
+	Page                     interface{}
+}
+
+func (e *ListRefusal) Error() string {
+	return e.Service + " " + e.Method + ": list refused: " + e.Outcome
 }
 
 func (c contextTransport) ExchangeFrameParked(frame []byte, timed func(int64) ([]byte, error), parked func(*int64) ([]byte, error)) ([]byte, bool, error) {
@@ -20122,7 +21602,7 @@ func (c *ContentChangesClient) Observe(cursor string, maxChanges, waitMs int64) 
 		return
 	}
 	var response []byte
-	response, err = exchangeTimed(c.transport, frame, v)
+	response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	if err != nil {
 		return
 	}
@@ -20188,6 +21668,134 @@ func (c *ContentChangesClient) List(continuation string, limit int64) (result Li
 	}
 	result = decoded.Value
 	return
+}
+
+// ListPages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *ContentChangesClient) ListPages(limit int64) func(func(ListingPage, error) bool) {
+	return func(_listYield func(ListingPage, error) bool) {
+		var _listZero ListingPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.List(_listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/content-changes@1", Method: "List"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
+
+// ListItems gives the items of every page of List in order, from the first page.
+// It holds one page. A gap before any item starts the list again silently.
+// A gap after items reports ListRestart, and the next step gives the list again
+// from its first item: drop what this reading gave. Another outcome ends the list
+// with ListRefusal, and a call's error ends it unchanged. A page whose next cursor
+// is the one just asked for, or a gap directly after a restart, ends it with
+// ListRefusal "stalled". The client's deadline and cancel apply; the helper adds
+// no time and no limit.
+func (c *ContentChangesClient) ListItems(limit int64) func(func(ListedObject, error) bool) {
+	return func(_listYield func(ListedObject, error) bool) {
+		var _listZero ListedObject
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.List(_listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/content-changes@1", Method: "List"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			for _, _listItem := range _listPage.Objects {
+				_listHeld = true
+				if !_listYield(_listItem, nil) {
+					return
+				}
+			}
+			if _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/content-changes@1", Method: "List", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
+
+// ListAll returns every item of one complete reading of List. A gap discards
+// what it read and starts again.
+func (c *ContentChangesClient) ListAll(limit int64) ([]ListedObject, error) {
+	_listOut, _listErr := []ListedObject{}, error(nil)
+	c.ListItems(limit)(func(_listItem ListedObject, err error) bool {
+		if _, restart := err.(*ListRestart); restart {
+			_listOut = []ListedObject{}
+			return true
+		}
+		if err != nil {
+			_listErr = err
+			return false
+		}
+		_listOut = append(_listOut, _listItem)
+		return true
+	})
+	if _listErr != nil {
+		return nil, _listErr
+	}
+	return _listOut, nil
 }
 
 // DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
@@ -21093,6 +22701,7 @@ type Inventory interface {
 	Holders(target string) (InventoryPage, error)
 	Unheld(continuation string, limit int64) (InventoryPage, error)
 	Find(digest string) (InventoryPage, error)
+	ReportDamage(digest, target string) (DamageReport, error)
 }
 type InventoryTransport interface {
 	FrameExchanger
@@ -21142,6 +22751,8 @@ func (d *InventoryDispatcher) RemoteMethodProfile(contract, method string) (stri
 		return "local", true
 	case "Find":
 		return "local", true
+	case "ReportDamage":
+		return "local", true
 	}
 	return "local", false
 }
@@ -21187,6 +22798,56 @@ func (c *InventoryClient) List(continuation string, limit int64) (result Invento
 	result = decoded.Value
 	return
 }
+
+// ListPages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *InventoryClient) ListPages(limit int64) func(func(InventoryPage, error) bool) {
+	return func(_listYield func(InventoryPage, error) bool) {
+		var _listZero InventoryPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.List(_listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "List", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/inventory@1", Method: "List"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "List", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "List", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
 func (c *InventoryClient) ListStore(store, continuation string, limit int64) (result InventoryPage, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -21228,6 +22889,56 @@ func (c *InventoryClient) ListStore(store, continuation string, limit int64) (re
 	}
 	result = decoded.Value
 	return
+}
+
+// ListStorePages gives every page of ListStore whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *InventoryClient) ListStorePages(store string, limit int64) func(func(InventoryPage, error) bool) {
+	return func(_listYield func(InventoryPage, error) bool) {
+		var _listZero InventoryPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.ListStore(store, _listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "ListStore", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/inventory@1", Method: "ListStore"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "ListStore", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "ListStore", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
 }
 func (c *InventoryClient) Holders(target string) (result InventoryPage, err error) {
 	defer func() {
@@ -21313,6 +23024,56 @@ func (c *InventoryClient) Unheld(continuation string, limit int64) (result Inven
 	result = decoded.Value
 	return
 }
+
+// UnheldPages gives every page of Unheld whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *InventoryClient) UnheldPages(limit int64) func(func(InventoryPage, error) bool) {
+	return func(_listYield func(InventoryPage, error) bool) {
+		var _listZero InventoryPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.Unheld(_listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "Unheld", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/inventory@1", Method: "Unheld"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "Unheld", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/inventory@1", Method: "Unheld", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
 func (c *InventoryClient) Find(digest string) (result InventoryPage, err error) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -21355,6 +23116,48 @@ func (c *InventoryClient) Find(digest string) (result InventoryPage, err error) 
 	result = decoded.Value
 	return
 }
+func (c *InventoryClient) ReportDamage(digest, target string) (result DamageReport, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaInventoryReportDamageArguments{Digest: digest, Target: target}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/inventory@1", Method: "ReportDamage", Arguments: Raw(encOAInventoryReportDamageArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaInventoryReportDamageResult
+	decoded, err = r.decodeOAInventoryReportDamageResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
 
 // DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
 // ready unless its handler implements Ready() (bool, string) and reports otherwise.
@@ -21384,7 +23187,7 @@ func (d *InventoryDispatcher) ServiceContract() string { return "abstraction.sto
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *InventoryDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:0d1840b6fbe9590c506b9d34cc9da25c6833e17d5b63bc8de3005ceb4f2d1f8c"
+	return "sha256:e923298c1d6c5c47744c2600fdb3cc4f671c61ff420ff667da19d84748195ac5"
 }
 func (d *InventoryDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -21404,6 +23207,8 @@ func (d *InventoryDispatcher) WriteFrame(frame []byte) error {
 	case "Unheld":
 		return DispatchError("wrong_mode")
 	case "Find":
+		return DispatchError("wrong_mode")
+	case "ReportDamage":
 		return DispatchError("wrong_mode")
 	default:
 		return DispatchError("unknown_method")
@@ -21507,6 +23312,21 @@ func (d *InventoryDispatcher) ExchangeFrameContext(ctx context.Context, frame []
 		h, done := d.handler(ctx, v)
 		defer done()
 		payload, err := d.invokeFind(h, args)
+		return serviceReply(v, payload, err)
+	case "ReportDamage":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAInventoryReportDamageArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeReportDamage(h, args)
 		return serviceReply(v, payload, err)
 	default:
 		return serviceReply(v, "", DispatchError("unknown_method"))
@@ -21666,6 +23486,732 @@ func (d *InventoryDispatcher) invokeFind(h Inventory, args *oaInventoryFindArgum
 	r := &reader{buf: []byte(payload), depth: 1}
 	r.ws()
 	if _, e := r.decodeOAInventoryFindResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *InventoryDispatcher) invokeReportDamage(h Inventory, args *oaInventoryReportDamageArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/inventory@1", "ReportDamage", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result DamageReport
+	result, err = h.ReportDamage(args.Digest, args.Target)
+	if err != nil {
+		return
+	}
+	value := oaInventoryReportDamageResult{Value: result}
+	payload = Raw(encOAInventoryReportDamageResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAInventoryReportDamageResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+
+type StorageOperator interface {
+	List(continuation string, limit int64) (InventoryPage, error)
+	ListStore(store, continuation string, limit int64) (InventoryPage, error)
+	Holders(target string) (InventoryPage, error)
+	Unheld(continuation string, limit int64) (InventoryPage, error)
+	Find(digest string) (InventoryPage, error)
+}
+type StorageOperatorTransport interface {
+	FrameExchanger
+}
+type StorageOperatorClient struct{ transport StorageOperatorTransport }
+
+func NewStorageOperatorClient(t StorageOperatorTransport) *StorageOperatorClient {
+	return &StorageOperatorClient{transport: t}
+}
+
+type StorageOperatorDispatcher struct {
+	Handler StorageOperator
+	// HandlerFor, when set, makes the handler of each call, under a context that
+	// ends when the caller's connection closes or its timeout_ms runs out
+	// (CallContext). It answers in place of Handler.
+	HandlerFor func(ctx context.Context) StorageOperator
+}
+
+func (d *StorageOperatorDispatcher) handler(ctx context.Context, v *oaServiceFrame) (StorageOperator, context.CancelFunc) {
+	if d.HandlerFor == nil {
+		return d.Handler, func() {}
+	}
+	ctx, cancel := callContext(ctx, v)
+	return d.HandlerFor(ctx), cancel
+}
+
+// WithContext returns a client that sends each call under ctx.
+func (c *StorageOperatorClient) WithContext(ctx context.Context) *StorageOperatorClient {
+	return &StorageOperatorClient{transport: withContext(c.transport, ctx)}
+}
+func (d *StorageOperatorDispatcher) RemoteMethodProfile(contract, method string) (string, bool) {
+	if contract == "abstraction.facade/endpoint@1" && method == "Describe" {
+		return "see", true
+	}
+	if contract == "abstraction.facade/endpoint@2" && method == "Describe" {
+		return "see", true
+	}
+	if contract != d.ServiceContract() {
+		return "local", false
+	}
+	switch method {
+	case "List":
+		return "local", true
+	case "ListStore":
+		return "local", true
+	case "Holders":
+		return "local", true
+	case "Unheld":
+		return "local", true
+	case "Find":
+		return "local", true
+	}
+	return "local", false
+}
+func (c *StorageOperatorClient) List(continuation string, limit int64) (result InventoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaStorageOperatorListArguments{Continuation: continuation, Limit: limit}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/operator@1", Method: "List", Arguments: Raw(encOAStorageOperatorListArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaStorageOperatorListResult
+	decoded, err = r.decodeOAStorageOperatorListResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// ListPages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *StorageOperatorClient) ListPages(limit int64) func(func(InventoryPage, error) bool) {
+	return func(_listYield func(InventoryPage, error) bool) {
+		var _listZero InventoryPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.List(_listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "List", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/operator@1", Method: "List"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "List", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "List", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
+func (c *StorageOperatorClient) ListStore(store, continuation string, limit int64) (result InventoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaStorageOperatorListStoreArguments{Store: store, Continuation: continuation, Limit: limit}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/operator@1", Method: "ListStore", Arguments: Raw(encOAStorageOperatorListStoreArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaStorageOperatorListStoreResult
+	decoded, err = r.decodeOAStorageOperatorListStoreResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// ListStorePages gives every page of ListStore whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+func (c *StorageOperatorClient) ListStorePages(store string, limit int64) func(func(InventoryPage, error) bool) {
+	return func(_listYield func(InventoryPage, error) bool) {
+		var _listZero InventoryPage
+		_listCursor, _listHeld, _listRestarted := "", false, false
+		for {
+			_listPage, _listErr := c.ListStore(store, _listCursor, limit)
+			if _listErr != nil {
+				_listYield(_listZero, _listErr)
+				return
+			}
+			switch _listPage.Outcome.String() {
+			case "page":
+				_listRestarted = false
+			case "gap":
+				if _listRestarted {
+					_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "ListStore", Outcome: "stalled", Page: _listPage})
+					return
+				}
+				_listRestarted, _listCursor = true, ""
+				if _listHeld {
+					_listHeld = false
+					if !_listYield(_listZero, &ListRestart{Service: "abstraction.storage/operator@1", Method: "ListStore"}) {
+						return
+					}
+				}
+				continue
+			default:
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "ListStore", Outcome: _listPage.Outcome.String(), Page: _listPage})
+				return
+			}
+			_listHeld = true
+			if !_listYield(_listPage, nil) || _listPage.Complete || _listPage.Continuation == "" {
+				return
+			}
+			if _listPage.Continuation == _listCursor {
+				_listYield(_listZero, &ListRefusal{Service: "abstraction.storage/operator@1", Method: "ListStore", Outcome: "stalled", Page: _listPage})
+				return
+			}
+			_listCursor = _listPage.Continuation
+		}
+	}
+}
+func (c *StorageOperatorClient) Holders(target string) (result InventoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaStorageOperatorHoldersArguments{Target: target}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/operator@1", Method: "Holders", Arguments: Raw(encOAStorageOperatorHoldersArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaStorageOperatorHoldersResult
+	decoded, err = r.decodeOAStorageOperatorHoldersResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *StorageOperatorClient) Unheld(continuation string, limit int64) (result InventoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaStorageOperatorUnheldArguments{Continuation: continuation, Limit: limit}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/operator@1", Method: "Unheld", Arguments: Raw(encOAStorageOperatorUnheldArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaStorageOperatorUnheldResult
+	decoded, err = r.decodeOAStorageOperatorUnheldResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *StorageOperatorClient) Find(digest string) (result InventoryPage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaStorageOperatorFindArguments{Digest: digest}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/operator@1", Method: "Find", Arguments: Raw(encOAStorageOperatorFindArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaStorageOperatorFindResult
+	decoded, err = r.decodeOAStorageOperatorFindResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+
+// DescribeService is this dispatcher's service as abstraction.facade/endpoint@1 Describe lists it:
+// ready unless its handler implements Ready() (bool, string) and reports otherwise.
+func (d *StorageOperatorDispatcher) DescribeService() (contract string, ready bool, why string) {
+	if h, ok := d.Handler.(interface{ Ready() (bool, string) }); ok {
+		if ready, why = h.Ready(); ready {
+			why = ""
+		}
+		return "abstraction.storage/operator@1", ready, why
+	}
+	return "abstraction.storage/operator@1", true, ""
+}
+
+// DescribeServiceMetadata returns optional handler display facts for Describe.
+// They grant no authority and do not change service admission.
+func (d *StorageOperatorDispatcher) DescribeServiceMetadata() (guarantees []string, capabilities map[string]string) {
+	if h, ok := d.Handler.(interface {
+		DescribeMetadata() ([]string, map[string]string)
+	}); ok {
+		return h.DescribeMetadata()
+	}
+	return nil, nil
+}
+
+// ServiceContract is the wire name ServeEndpoint routes this dispatcher's frames by.
+func (d *StorageOperatorDispatcher) ServiceContract() string { return "abstraction.storage/operator@1" }
+
+// DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
+func (d *StorageOperatorDispatcher) DescribeServiceDefinitionHash() string {
+	return "sha256:a97b30a88492fad218f2426563c8b385563aa8f2968051ea9d808d47ee25defb"
+}
+func (d *StorageOperatorDispatcher) WriteFrame(frame []byte) error {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return err
+	}
+	if v.Service != "abstraction.storage/operator@1" {
+		return DispatchError("unknown_service")
+	}
+	switch v.Method {
+	case "List":
+		return DispatchError("wrong_mode")
+	case "ListStore":
+		return DispatchError("wrong_mode")
+	case "Holders":
+		return DispatchError("wrong_mode")
+	case "Unheld":
+		return DispatchError("wrong_mode")
+	case "Find":
+		return DispatchError("wrong_mode")
+	default:
+		return DispatchError("unknown_method")
+	}
+}
+
+// ExchangeFrame answers one request frame outside any transport call.
+func (d *StorageOperatorDispatcher) ExchangeFrame(frame []byte) ([]byte, error) {
+	return d.ExchangeFrameContext(context.Background(), frame)
+}
+
+// ExchangeFrameContext answers one request frame. ctx is the transport's call
+// context, which ends when the caller's connection closes; HandlerFor's handler
+// runs under it, ending also at the caller's timeout_ms.
+func (d *StorageOperatorDispatcher) ExchangeFrameContext(ctx context.Context, frame []byte) ([]byte, error) {
+	v, err := servicePayload(frame)
+	if err != nil {
+		return nil, err
+	}
+	if v.Service == EndpointContract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service == EndpointV2Contract {
+		return DescribeEndpoint(frame, "", "", d)
+	}
+	if v.Service != "abstraction.storage/operator@1" {
+		return serviceReply(v, "", DispatchError("unknown_service"))
+	}
+	switch v.Method {
+	case "List":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAStorageOperatorListArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeList(h, args)
+		return serviceReply(v, payload, err)
+	case "ListStore":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAStorageOperatorListStoreArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeListStore(h, args)
+		return serviceReply(v, payload, err)
+	case "Holders":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAStorageOperatorHoldersArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeHolders(h, args)
+		return serviceReply(v, payload, err)
+	case "Unheld":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAStorageOperatorUnheldArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeUnheld(h, args)
+		return serviceReply(v, payload, err)
+	case "Find":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAStorageOperatorFindArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeFind(h, args)
+		return serviceReply(v, payload, err)
+	default:
+		return serviceReply(v, "", DispatchError("unknown_method"))
+	}
+}
+func (d *StorageOperatorDispatcher) invokeList(h StorageOperator, args *oaStorageOperatorListArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/operator@1", "List", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result InventoryPage
+	result, err = h.List(args.Continuation, args.Limit)
+	if err != nil {
+		return
+	}
+	value := oaStorageOperatorListResult{Value: result}
+	payload = Raw(encOAStorageOperatorListResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAStorageOperatorListResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *StorageOperatorDispatcher) invokeListStore(h StorageOperator, args *oaStorageOperatorListStoreArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/operator@1", "ListStore", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result InventoryPage
+	result, err = h.ListStore(args.Store, args.Continuation, args.Limit)
+	if err != nil {
+		return
+	}
+	value := oaStorageOperatorListStoreResult{Value: result}
+	payload = Raw(encOAStorageOperatorListStoreResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAStorageOperatorListStoreResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *StorageOperatorDispatcher) invokeHolders(h StorageOperator, args *oaStorageOperatorHoldersArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/operator@1", "Holders", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result InventoryPage
+	result, err = h.Holders(args.Target)
+	if err != nil {
+		return
+	}
+	value := oaStorageOperatorHoldersResult{Value: result}
+	payload = Raw(encOAStorageOperatorHoldersResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAStorageOperatorHoldersResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *StorageOperatorDispatcher) invokeUnheld(h StorageOperator, args *oaStorageOperatorUnheldArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/operator@1", "Unheld", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result InventoryPage
+	result, err = h.Unheld(args.Continuation, args.Limit)
+	if err != nil {
+		return
+	}
+	value := oaStorageOperatorUnheldResult{Value: result}
+	payload = Raw(encOAStorageOperatorUnheldResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAStorageOperatorUnheldResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *StorageOperatorDispatcher) invokeFind(h StorageOperator, args *oaStorageOperatorFindArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/operator@1", "Find", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result InventoryPage
+	result, err = h.Find(args.Digest)
+	if err != nil {
+		return
+	}
+	value := oaStorageOperatorFindResult{Value: result}
+	payload = Raw(encOAStorageOperatorFindResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAStorageOperatorFindResult(); e != nil {
 		payload = ""
 		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 		return
@@ -22001,6 +24547,7 @@ type InventorySource interface {
 	Snapshot(continuation string, limit int64) (SourcePage, error)
 	Observe(cursor string, maxChanges, waitMs int64) (SourcePage, error)
 	Verify(target string) (SourcePage, error)
+	Recheck(digest, target string) (SourcePage, error)
 	Remove(target string) (RemoveResult, error)
 }
 type InventorySourceTransport interface {
@@ -22052,6 +24599,8 @@ func (d *InventorySourceDispatcher) RemoteMethodProfile(contract, method string)
 	case "Observe":
 		return "local", true
 	case "Verify":
+		return "local", true
+	case "Recheck":
 		return "local", true
 	case "Remove":
 		return "local", true
@@ -22161,12 +24710,12 @@ func (c *InventorySourceClient) Observe(cursor string, maxChanges, waitMs int64)
 	var response []byte
 	if args.WaitMs == 30000 && args.MaxChanges >= 1 && args.MaxChanges <= 256 && len(args.Cursor) <= 256 {
 		var expired bool
-		response, expired, err = exchangeParkedWait(c.transport, frame, v)
+		response, expired, err = exchangeParkedWait(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 		if expired && err == nil {
-			return SourcePage{Outcome: SourcePageOutcomePage, Stores: []Store{}, Manifests: []ManifestHolders{}, Objects: []ObjectHolders{}, Dangling: []Dangling{}, Changes: []SourceChange{}, Complete: true, Cursor: args.Cursor}, nil
+			return SourcePage{Outcome: SourcePageOutcomePage, Complete: true, Cursor: args.Cursor}, nil
 		}
 	} else {
-		response, err = exchangeTimed(c.transport, frame, v)
+		response, err = exchangeTimed(withCallWait(c.transport, time.Duration(args.WaitMs)*time.Millisecond), frame, v)
 	}
 	if err != nil {
 		return
@@ -22222,6 +24771,48 @@ func (c *InventorySourceClient) Verify(target string) (result SourcePage, err er
 	r.ws()
 	var decoded *oaInventorySourceVerifyResult
 	decoded, err = r.decodeOAInventorySourceVerifyResult()
+	if err != nil {
+		return
+	}
+	_ = decoded
+	r.ws()
+	if r.pos != len(r.buf) {
+		err = r.refuse("trailing_bytes")
+		return
+	}
+	result = decoded.Value
+	return
+}
+func (c *InventorySourceClient) Recheck(digest, target string) (result SourcePage, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			if e, ok := p.(*Refusal); ok {
+				err = e
+			} else {
+				panic(p)
+			}
+		}
+	}()
+	args := oaInventorySourceRecheckArguments{Digest: digest, Target: target}
+	v := oaServiceFrame{Version: 1, Service: "abstraction.storage/inventory-source@1", Method: "Recheck", Arguments: Raw(encOAInventorySourceRecheckArguments(nil, &args, 1))}
+	frame := encOAServiceFrame(nil, &v, 0)
+	if _, err = servicePayload(frame); err != nil {
+		return
+	}
+	var response []byte
+	response, err = exchangeTimed(c.transport, frame, v)
+	if err != nil {
+		return
+	}
+	var payload Raw
+	payload, err = serviceResponse(response, v.Service, v.Method)
+	if err != nil {
+		return
+	}
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	var decoded *oaInventorySourceRecheckResult
+	decoded, err = r.decodeOAInventorySourceRecheckResult()
 	if err != nil {
 		return
 	}
@@ -22307,7 +24898,7 @@ func (d *InventorySourceDispatcher) ServiceContract() string {
 
 // DescribeServiceDefinitionHash is gen --hash over the canonical service definition.
 func (d *InventorySourceDispatcher) DescribeServiceDefinitionHash() string {
-	return "sha256:a915b6a71a540f4a0b7704c99534fb9d7e9494e04f508beda8f77230735aa218"
+	return "sha256:1ce4cc7bc48984114b29e54e2d3172022b09f66cc7f60620b1fa6829e8db090c"
 }
 func (d *InventorySourceDispatcher) WriteFrame(frame []byte) error {
 	v, err := servicePayload(frame)
@@ -22325,6 +24916,8 @@ func (d *InventorySourceDispatcher) WriteFrame(frame []byte) error {
 	case "Observe":
 		return DispatchError("wrong_mode")
 	case "Verify":
+		return DispatchError("wrong_mode")
+	case "Recheck":
 		return DispatchError("wrong_mode")
 	case "Remove":
 		return DispatchError("wrong_mode")
@@ -22445,6 +25038,21 @@ func (d *InventorySourceDispatcher) ExchangeFrameContext(ctx context.Context, fr
 		h, done := d.handler(ctx, v)
 		defer done()
 		payload, err := d.invokeVerify(h, args)
+		return serviceReply(v, payload, err)
+	case "Recheck":
+		r := &reader{buf: []byte(v.Arguments), depth: 1}
+		r.ws()
+		args, err := r.decodeOAInventorySourceRecheckArguments()
+		if err != nil {
+			return serviceReply(v, "", err)
+		}
+		r.ws()
+		if r.pos != len(r.buf) {
+			return serviceReply(v, "", r.refuse("trailing_bytes"))
+		}
+		h, done := d.handler(ctx, v)
+		defer done()
+		payload, err := d.invokeRecheck(h, args)
 		return serviceReply(v, payload, err)
 	case "Remove":
 		r := &reader{buf: []byte(v.Arguments), depth: 1}
@@ -22586,6 +25194,39 @@ func (d *InventorySourceDispatcher) invokeVerify(h InventorySource, args *oaInve
 	r := &reader{buf: []byte(payload), depth: 1}
 	r.ws()
 	if _, e := r.decodeOAInventorySourceVerifyResult(); e != nil {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+		return
+	}
+	r.ws()
+	if r.pos != len(r.buf) {
+		payload = ""
+		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+	}
+	return
+}
+func (d *InventorySourceDispatcher) invokeRecheck(h InventorySource, args *oaInventorySourceRecheckArguments) (payload Raw, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			payload = ""
+			if _, ok := p.(*Refusal); ok {
+				err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
+			} else {
+				handlerPanic("abstraction.storage/inventory-source@1", "Recheck", p)
+				err = &ServiceError{Code: ServiceErrorCodeInternal, Message: "handler failed"}
+			}
+		}
+	}()
+	var result SourcePage
+	result, err = h.Recheck(args.Digest, args.Target)
+	if err != nil {
+		return
+	}
+	value := oaInventorySourceRecheckResult{Value: result}
+	payload = Raw(encOAInventorySourceRecheckResult(nil, &value, 1))
+	r := &reader{buf: []byte(payload), depth: 1}
+	r.ws()
+	if _, e := r.decodeOAInventorySourceRecheckResult(); e != nil {
 		payload = ""
 		err = &ServiceError{Code: ServiceErrorCodeInvalidResult}
 		return
@@ -22820,6 +25461,11 @@ func DecodeInventoryPageAt(in []byte,depth,limit int)(*InventoryPage,int,error){
 func EncodeInventoryPageAt(v *InventoryPage,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encInventoryPage(nil,v,depth);if _,_,e:=DecodeInventoryPageAt(out,depth,64);e!=nil{panic(e)};return out}
 func EncodeInventoryPage(v *InventoryPage)[]byte{return append(EncodeInventoryPageAt(v,0),"\n"...)}
 func DecodeInventoryPage(in []byte)(*InventoryPage,error){v,n,e:=DecodeInventoryPageAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
+
+func DecodeDamageReportAt(in []byte,depth,limit int)(*DamageReport,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeDamageReport();return v,r.pos,e}
+func EncodeDamageReportAt(v *DamageReport,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encDamageReport(nil,v,depth);if _,_,e:=DecodeDamageReportAt(out,depth,64);e!=nil{panic(e)};return out}
+func EncodeDamageReport(v *DamageReport)[]byte{return append(EncodeDamageReportAt(v,0),"\n"...)}
+func DecodeDamageReport(in []byte)(*DamageReport,error){v,n,e:=DecodeDamageReportAt(in,0,64);if e!=nil{return nil,e};r:=&reader{buf:in,pos:n};r.ws();if r.pos!=len(in){return nil,r.refuse("trailing_bytes")};return v,nil}
 
 func DecodeRemoveResultAt(in []byte,depth,limit int)(*RemoveResult,int,error){r:=&reader{buf:in,depth:depth,limit:limit};if depth<0||limit<1{return nil,0,r.refuse("depth_exceeded")};r.ws();v,e:=r.decodeRemoveResult();return v,r.pos,e}
 func EncodeRemoveResultAt(v *RemoveResult,depth int)[]byte{if depth<0||depth>=64{panic(&Refusal{Word:"depth_exceeded"})};out:=encRemoveResult(nil,v,depth);if _,_,e:=DecodeRemoveResultAt(out,depth,64);e!=nil{panic(e)};return out}

@@ -373,3 +373,28 @@ func must(page api.InventoryPage, err error) api.InventoryPage {
 	}
 	return page
 }
+
+// Find and Holders decide the gate again before their page returns: a read
+// right taken away while the composition was read refuses the answer.
+func TestFindAndHoldersDecideTheGateAgainBeforeTheyAnswer(t *testing.T) {
+	page := sourcePage([]api.Store{store("lmstudio", "lmstudio")},
+		[]api.ManifestHolders{namedManifest("lmstudio", "m1", "a/one.gguf", digestA)}, []api.ObjectHolders{}, []api.Dangling{}, "")
+	source := &fakeSource{pages: []api.SourcePage{page}, verify: page}
+	decisions := 0
+	firstOnly := func(context.Context, *identity.Peer, string) error {
+		decisions++
+		if decisions%2 == 0 {
+			return errors.New("taken away")
+		}
+		return nil
+	}
+	c := receiverWith(permit, firstOnly, DesignatedSource{Program: "/bin/inventoryd", Stores: []string{"lmstudio"}, Reader: source})
+	for _, answer := range []api.InventoryPage{must(c.Find(digestA)), must(c.Holders("m1"))} {
+		if answer.Outcome != api.InventoryOutcomeForbidden || len(answer.Manifests) != 0 {
+			t.Fatalf("answer after the right was taken away %+v", answer)
+		}
+	}
+	if len(source.requests) == 0 {
+		t.Fatal("the source was never read")
+	}
+}

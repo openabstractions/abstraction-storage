@@ -22,11 +22,6 @@ import (
 	"time"
 )
 
-var _ interface {
-	WriteBytes(context.Context, string, []byte) (client.Stored, error)
-	WriteFile(context.Context, string, string) (client.Stored, error)
-} = (*client.Writer)(nil)
-
 // The Go helpers write a file and bytes under their own digests and read them
 // back verified through the framed reader and writer services.
 func TestVerifiedTransferHelpers(t *testing.T) {
@@ -96,7 +91,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 	if err != nil || appended.Outcome != api.AppendOutcomeAccepted || appended.Received != int64(len(first)) {
 		t.Fatal(appended, err)
 	}
-	stored, err := writer.WriteFile(ctx, fileRequest, path)
+	stored, err := writer.Write(ctx, fileRequest, digest, bytes.NewReader(body), int64(len(body)))
 	if err != nil || stored.Digest != digest || stored.Size != int64(len(body)) {
 		t.Fatal(stored, err)
 	}
@@ -108,7 +103,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 
 	small := []byte("written from memory")
 	smallSum := sha256.Sum256(small)
-	stored, err = writer.WriteBytes(ctx, request(), small)
+	stored, err = writer.Write(ctx, request(), "sha256:"+hex.EncodeToString(smallSum[:]), bytes.NewReader(small), int64(len(small)))
 	if err != nil || stored.Digest != "sha256:"+hex.EncodeToString(smallSum[:]) || stored.Size != int64(len(small)) {
 		t.Fatal(stored, err)
 	}
@@ -119,7 +114,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 
 	var outcome *client.OutcomeError
 	deniedStage.Store(int32(WriteBegin))
-	if _, err := writer.WriteBytes(ctx, request(), body); !errors.As(err, &outcome) || outcome.Operation != "begin" || outcome.Outcome != "forbidden" {
+	if _, err := writer.Write(ctx, request(), digest, bytes.NewReader(body), int64(len(body))); !errors.As(err, &outcome) || outcome.Operation != "begin" || outcome.Outcome != "forbidden" {
 		t.Fatalf("denied Begin on an existing digest: %v", err)
 	}
 	for _, denied := range []struct {
@@ -135,7 +130,7 @@ func TestVerifiedTransferHelpers(t *testing.T) {
 			t.Fatal(err)
 		}
 		deniedStage.Store(int32(denied.stage))
-		if _, err := writer.WriteFile(ctx, request(), path); !errors.As(err, &outcome) || outcome.Operation != denied.operation || outcome.Outcome != "forbidden" {
+		if _, err := writer.Write(ctx, request(), named(contents), bytes.NewReader(contents), int64(len(contents))); !errors.As(err, &outcome) || outcome.Operation != denied.operation || outcome.Outcome != "forbidden" {
 			t.Fatalf("denied stage %d: %v", denied.stage, err)
 		}
 		if _, ok := store.Find(named(contents)); ok {

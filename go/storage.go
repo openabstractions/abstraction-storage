@@ -6,9 +6,9 @@
 // One ordinary machine, four tools, four stores that know nothing about each
 // other:
 //
-//	LM Studio          44 GB   names files by filename only   NOT dedupable
-//	Lemonade           26 GB   content hash
-//	Ollama             23 GB   content hash
+//	store A            44 GB   names files by filename only   NOT dedupable
+//	store B            26 GB   content hash
+//	store C            23 GB   content hash
 //	HuggingFace cache  23 GB   content hash
 //
 // 116 GB, and the same weights sit in more than one of them under different
@@ -24,7 +24,7 @@
 //	Place  where should bytes we do not have yet go?
 //
 // Find is what makes dedup possible: once a registry has told us an artifact's
-// digest, discovering that Ollama already has it is a stat, not a download. That
+// digest, discovering that another store already has it is a stat, not a download. That
 // half already existed, in the model layer, reading three real stores.
 //
 // Place is what stops an application inventing a path. Before it,
@@ -69,17 +69,17 @@ type Ref struct {
 // Deliberately small. Everything a store must be able to do is here; everything
 // only SOME stores can do is a capability below.
 type Store interface {
-	// Name is how this store is identified to a person. "ollama", "nas".
+	// Name is how this store is identified to a person. "nas", or a foreign store's name.
 	Name() string
 
 	// Find reports where these bytes already are. The digest is authoritative;
-	// a store that cannot answer by digest cannot participate, and LM Studio —
-	// the largest store on the machine that was measured — is exactly that case.
+	// a store that cannot answer by digest cannot participate, and a store
+	// naming files by filename only — the largest store on the machine that was measured — is exactly that case.
 	//
 	// It must not hash anything. A hit is trusted only as far as the store's own
 	// naming convention goes, which is why whoever copies from it still
-	// verifies: Ollama's blobs hash to their own filenames, and Ollama does not
-	// check them, so a corrupt blob there is a real possibility.
+	// verifies: a content-addressed store's blobs hash to their own filenames,
+	// and its owner may not check them, so a corrupt blob there is a real possibility.
 	Find(digest string) (Ref, bool)
 
 	// Place reserves somewhere for bytes this store does not have yet.
@@ -139,7 +139,7 @@ type Reserving interface {
 
 var (
 	// ErrReadOnly is returned by Place on a store that can only be read. The
-	// foreign stores are all like this: we look inside Ollama's blobs, and we
+	// foreign stores are all like this: we look inside another program's blobs, and we
 	// do not write there, because their layout is theirs to change.
 	ErrReadOnly = errors.New("storage: this store is read-only")
 	// ErrNotFound means these bytes are not here.

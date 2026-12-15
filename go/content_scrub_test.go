@@ -3,7 +3,7 @@ package storage
 import (
 	"bytes"
 	"context"
-	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
+	"github.com/openabstractions/abstraction-identity/testisolation/personfolders"
 	"os"
 	"path/filepath"
 	"testing"

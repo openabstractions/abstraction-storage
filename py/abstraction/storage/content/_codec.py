@@ -326,6 +326,14 @@ class InventoryOutcome(_StrEnum):
     UNAVAILABLE = "unavailable"
 
 
+class DamageReportOutcome(_StrEnum):
+    ACCEPTED = "accepted"
+    NOT_FOUND = "not_found"
+    INVALID = "invalid"
+    FORBIDDEN = "forbidden"
+    UNAVAILABLE = "unavailable"
+
+
 class RemoveOutcome(_StrEnum):
     REMOVED = "removed"
     NOT_FOUND = "not_found"
@@ -840,6 +848,22 @@ class InventoryPage:
 
 
 @dataclasses.dataclass(kw_only=True)
+class DamageReport:
+    """The answer to ReportDamage. It arrives at once, before any file is read
+    again. accepted: the program that keeps the file took the report and reads
+    the file again in the background. accepted does not confirm damage. Watch
+    Find or Observe for the result. not_found: this caller may not read digest.
+    Nothing happens. invalid: digest is not sha256: followed by 64 hex digits,
+    or target is longer than 1024 bytes. Correct the call and send it again.
+    forbidden: the call carries no caller identity. Call through a connection
+    that names the caller. unavailable: no program that keeps files took the
+    report, or the permission check or inventory is down. Send the report again
+    later. No file is changed or removed for any answer."""
+
+    outcome: DamageReportOutcome | None = None
+
+
+@dataclasses.dataclass(kw_only=True)
 class RemoveResult:
     """held carries the holders whose declared or verified holds prevented removal;
     other outcomes carry none."""
@@ -1050,6 +1074,41 @@ class _InventoryFindArguments:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _InventoryReportDamageArguments:
+    digest: str = ""
+    target: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorListArguments:
+    continuation: str = ""
+    limit: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorListStoreArguments:
+    store: str = ""
+    continuation: str = ""
+    limit: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorHoldersArguments:
+    target: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorUnheldArguments:
+    continuation: str = ""
+    limit: int = 0
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorFindArguments:
+    digest: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
 class _ContentRemoverRemoveArguments:
     target: str = ""
 
@@ -1079,6 +1138,12 @@ class _InventorySourceObserveArguments:
 
 @dataclasses.dataclass(kw_only=True)
 class _InventorySourceVerifyArguments:
+    target: str = ""
+
+
+@dataclasses.dataclass(kw_only=True)
+class _InventorySourceRecheckArguments:
+    digest: str = ""
     target: str = ""
 
 
@@ -1217,6 +1282,36 @@ class _InventoryFindResult:
 
 
 @dataclasses.dataclass(kw_only=True)
+class _InventoryReportDamageResult:
+    value: DamageReport = dataclasses.field(default_factory=DamageReport)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorListResult:
+    value: InventoryPage = dataclasses.field(default_factory=InventoryPage)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorListStoreResult:
+    value: InventoryPage = dataclasses.field(default_factory=InventoryPage)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorHoldersResult:
+    value: InventoryPage = dataclasses.field(default_factory=InventoryPage)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorUnheldResult:
+    value: InventoryPage = dataclasses.field(default_factory=InventoryPage)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _StorageOperatorFindResult:
+    value: InventoryPage = dataclasses.field(default_factory=InventoryPage)
+
+
+@dataclasses.dataclass(kw_only=True)
 class _ContentRemoverRemoveResult:
     value: RemoveResult = dataclasses.field(default_factory=RemoveResult)
 
@@ -1243,6 +1338,11 @@ class _InventorySourceObserveResult:
 
 @dataclasses.dataclass(kw_only=True)
 class _InventorySourceVerifyResult:
+    value: SourcePage = dataclasses.field(default_factory=SourcePage)
+
+
+@dataclasses.dataclass(kw_only=True)
+class _InventorySourceRecheckResult:
     value: SourcePage = dataclasses.field(default_factory=SourcePage)
 
 
@@ -2354,6 +2454,19 @@ def _write_inventory_page(out, v, depth):
     out += b"}"
 
 
+def _write_damage_report(out, v, depth):
+    _closed_enum(DamageReportOutcome, v.outcome)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "outcome")
+    out += b": "
+    _esc(out, v.outcome)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_remove_result(out, v, depth):
     _closed_enum(RemoveOutcome, v.outcome)
     out += b"{"
@@ -2980,6 +3093,132 @@ def _write_oa_inventory_find_arguments(out, v, depth):
     out += b"}"
 
 
+def _write_oa_inventory_report_damage_arguments(out, v, depth):
+    if isinstance(v.digest, str):
+        _size = len(v.digest.encode("utf-8", "surrogatepass"))
+        if _size > 71: raise Refusal("bad_value", 0)
+    if isinstance(v.target, str):
+        _size = len(v.target.encode("utf-8", "surrogatepass"))
+        if _size > 1024: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "digest")
+    out += b": "
+    _esc(out, v.digest)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "target")
+    out += b": "
+    _esc(out, v.target)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_list_arguments(out, v, depth):
+    if isinstance(v.continuation, str):
+        _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "continuation")
+    out += b": "
+    _esc(out, v.continuation)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "limit")
+    out += b": "
+    _num(out, v.limit)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_list_store_arguments(out, v, depth):
+    if isinstance(v.store, str):
+        _size = len(v.store.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 256: raise Refusal("bad_value", 0)
+    if isinstance(v.continuation, str):
+        _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "store")
+    out += b": "
+    _esc(out, v.store)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "continuation")
+    out += b": "
+    _esc(out, v.continuation)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "limit")
+    out += b": "
+    _num(out, v.limit)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_holders_arguments(out, v, depth):
+    if isinstance(v.target, str):
+        _size = len(v.target.encode("utf-8", "surrogatepass"))
+        if _size < 1 or _size > 1024: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "target")
+    out += b": "
+    _esc(out, v.target)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_unheld_arguments(out, v, depth):
+    if isinstance(v.continuation, str):
+        _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+        if _size > 256: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "continuation")
+    out += b": "
+    _esc(out, v.continuation)
+    out += b","
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "limit")
+    out += b": "
+    _num(out, v.limit)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_find_arguments(out, v, depth):
+    if isinstance(v.digest, str):
+        _size = len(v.digest.encode("utf-8", "surrogatepass"))
+        if _size > 135: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "digest")
+    out += b": "
+    _esc(out, v.digest)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_content_remover_remove_arguments(out, v, depth):
     out += b"{"
     out += b"\n"
@@ -3046,6 +3285,30 @@ def _write_oa_inventory_source_observe_arguments(out, v, depth):
 
 def _write_oa_inventory_source_verify_arguments(out, v, depth):
     out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "target")
+    out += b": "
+    _esc(out, v.target)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_inventory_source_recheck_arguments(out, v, depth):
+    if isinstance(v.digest, str):
+        _size = len(v.digest.encode("utf-8", "surrogatepass"))
+        if _size > 71: raise Refusal("bad_value", 0)
+    if isinstance(v.target, str):
+        _size = len(v.target.encode("utf-8", "surrogatepass"))
+        if _size > 1024: raise Refusal("bad_value", 0)
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "digest")
+    out += b": "
+    _esc(out, v.digest)
+    out += b","
     out += b"\n"
     _pad(out, depth + 1)
     _esc(out, "target")
@@ -3413,6 +3676,78 @@ def _write_oa_inventory_find_result(out, v, depth):
     out += b"}"
 
 
+def _write_oa_inventory_report_damage_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_damage_report(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_list_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_inventory_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_list_store_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_inventory_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_holders_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_inventory_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_unheld_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_inventory_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_storage_operator_find_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_inventory_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
 def _write_oa_content_remover_remove_result(out, v, depth):
     out += b"{"
     out += b"\n"
@@ -3474,6 +3809,18 @@ def _write_oa_inventory_source_observe_result(out, v, depth):
 
 
 def _write_oa_inventory_source_verify_result(out, v, depth):
+    out += b"{"
+    out += b"\n"
+    _pad(out, depth + 1)
+    _esc(out, "value")
+    out += b": "
+    _write_source_page(out, v.value, depth + 1)
+    out += b"\n"
+    _pad(out, depth)
+    out += b"}"
+
+
+def _write_oa_inventory_source_recheck_result(out, v, depth):
     out += b"{"
     out += b"\n"
     _pad(out, depth + 1)
@@ -6003,6 +6350,49 @@ def _read_inventory_page(r):
     return v
 
 
+def _read_damage_report(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = DamageReport()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "outcome":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.outcome = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    try:
+        v.outcome = DamageReportOutcome(v.outcome)
+    except ValueError:
+        raise r.refuse("bad_enum") from None
+    return v
+
+
 def _read_remove_result(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -7359,6 +7749,281 @@ def _read_oa_inventory_find_arguments(r):
     return v
 
 
+def _read_oa_inventory_report_damage_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _InventoryReportDamageArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "digest":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.digest = r.string()
+            elif key == "target":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.target = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.digest.encode("utf-8", "surrogatepass"))
+    if _size > 71: raise r.refuse("bad_value")
+    _size = len(v.target.encode("utf-8", "surrogatepass"))
+    if _size > 1024: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_storage_operator_list_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorListArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "continuation":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.continuation = r.string()
+            elif key == "limit":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.limit = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_storage_operator_list_store_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorListStoreArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "store":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.store = r.string()
+            elif key == "continuation":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.continuation = r.string()
+            elif key == "limit":
+                if seen & 4:
+                    raise r.refuse("duplicate_field")
+                seen |= 4
+                v.limit = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 7 != 7:
+        raise r.refuse("missing_field")
+    _size = len(v.store.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 256: raise r.refuse("bad_value")
+    _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_storage_operator_holders_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorHoldersArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "target":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.target = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.target.encode("utf-8", "surrogatepass"))
+    if _size < 1 or _size > 1024: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_storage_operator_unheld_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorUnheldArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "continuation":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.continuation = r.string()
+            elif key == "limit":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.limit = r.integer(-9223372036854775808, 9223372036854775807)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.continuation.encode("utf-8", "surrogatepass"))
+    if _size > 256: raise r.refuse("bad_value")
+    return v
+
+
+def _read_oa_storage_operator_find_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorFindArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "digest":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.digest = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    _size = len(v.digest.encode("utf-8", "surrogatepass"))
+    if _size > 135: raise r.refuse("bad_value")
+    return v
+
+
 def _read_oa_content_remover_remove_arguments(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -7595,6 +8260,54 @@ def _read_oa_inventory_source_verify_arguments(r):
     r.depth -= 1
     if seen & 1 != 1:
         raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_inventory_source_recheck_arguments(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _InventorySourceRecheckArguments()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "digest":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.digest = r.string()
+            elif key == "target":
+                if seen & 2:
+                    raise r.refuse("duplicate_field")
+                seen |= 2
+                v.target = r.string()
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 3 != 3:
+        raise r.refuse("missing_field")
+    _size = len(v.digest.encode("utf-8", "surrogatepass"))
+    if _size > 71: raise r.refuse("bad_value")
+    _size = len(v.target.encode("utf-8", "surrogatepass"))
+    if _size > 1024: raise r.refuse("bad_value")
     return v
 
 
@@ -8618,6 +9331,240 @@ def _read_oa_inventory_find_result(r):
     return v
 
 
+def _read_oa_inventory_report_damage_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _InventoryReportDamageResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_damage_report(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_storage_operator_list_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorListResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_inventory_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_storage_operator_list_store_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorListStoreResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_inventory_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_storage_operator_holders_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorHoldersResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_inventory_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_storage_operator_unheld_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorUnheldResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_inventory_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
+def _read_oa_storage_operator_find_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _StorageOperatorFindResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_inventory_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def _read_oa_content_remover_remove_result(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -8852,6 +9799,45 @@ def _read_oa_inventory_source_verify_result(r):
     return v
 
 
+def _read_oa_inventory_source_recheck_result(r):
+    if r.at() != _LBRACE:
+        raise r.refuse("wrong_type")
+    r.enter()
+    r.pos += 1
+    v = _InventorySourceRecheckResult()
+    seen = 0
+    r.ws()
+    if r.at() != _RBRACE:
+        while True:
+            r.ws()
+            if r.at() != _QUOTE:
+                raise r.refuse("malformed")
+            key = r.string()
+            r.ws()
+            if r.at() != _COLON:
+                raise r.refuse("malformed")
+            r.pos += 1
+            r.ws()
+            if key == "value":
+                if seen & 1:
+                    raise r.refuse("duplicate_field")
+                seen |= 1
+                v.value = _read_source_page(r)
+            else:
+                raise r.refuse("unknown_field")
+            r.ws()
+            if r.at() != _COMMA:
+                break
+            r.pos += 1
+    if r.at() != _RBRACE:
+        raise r.refuse("malformed")
+    r.pos += 1
+    r.depth -= 1
+    if seen & 1 != 1:
+        raise r.refuse("missing_field")
+    return v
+
+
 def _read_oa_inventory_source_remove_result(r):
     if r.at() != _LBRACE:
         raise r.refuse("wrong_type")
@@ -8938,6 +9924,7 @@ _JSON_RECORDS = {
     ManifestHolders: (_write_manifest_holders, _read_manifest_holders),
     ObjectHolders: (_write_object_holders, _read_object_holders),
     InventoryPage: (_write_inventory_page, _read_inventory_page),
+    DamageReport: (_write_damage_report, _read_damage_report),
     RemoveResult: (_write_remove_result, _read_remove_result),
     ApplicationUsage: (_write_application_usage, _read_application_usage),
     StoreUsage: (_write_store_usage, _read_store_usage),
@@ -9044,16 +10031,41 @@ def _service_request(service, method, arguments, timeout_ms=None):
     return frame
 
 
+# identity's ipc_client_max_frame: no client binding sends a larger request in
+# one frame, and a request in parts never carries timeout_ms.
+_SERVICE_CLIENT_MAX_FRAME = 2097152
+_SERVICE_TIMED = []
+
+
+def _service_timed():
+    """The bytes the encoder writes in place of a request's closing LF and }
+    when it carries timeout_ms, up to the value, and the closing bytes."""
+    if not _SERVICE_TIMED:
+        plain = _service_request("a.b/c@1", "M", b"{}")
+        timed = _service_request("a.b/c@1", "M", b"{}", timeout_ms=0)
+        # The encoder writes timeout_ms last; split its known final zero only.
+        if not (plain.endswith(b"\n}") and timed.startswith(plain[:-2]) and timed.endswith(b'"timeout_ms": 0\n}')):
+            raise Refusal("missing_field", 0)
+        _SERVICE_TIMED.extend((timed[len(plain) - 2:-3], timed[-2:]))
+    return _SERVICE_TIMED
+
+
 def _service_exchange(transport, service, method, arguments):
+    # One encoded request is the frame that is sent. A transport that reads
+    # timeout_ms gets its timed form only for a request that fits one frame.
     frame = _service_request(service, method, arguments)
     exchange = getattr(transport, "_exchange_frame_timed", None)
     if exchange is None:
         return transport.exchange_frame(frame)
-    timed = _service_request(service, method, arguments, timeout_ms=0)
-    # The encoder writes timeout_ms last. Split its known final zero only.
-    if not timed.endswith(b'"timeout_ms": 0\n}'):
+    insert, tail = _service_timed()
+    limit = getattr(transport, "max_frame", None)
+    if type(limit) is not int or not 0 < limit <= _SERVICE_CLIENT_MAX_FRAME:
+        limit = _SERVICE_CLIENT_MAX_FRAME
+    if len(frame) + len(insert) + 10 > limit:
+        return transport.exchange_frame(frame)
+    if not frame.endswith(tail):
         raise Refusal("missing_field", 0)
-    return exchange(frame, timed[:-3], timed[-2:])
+    return exchange(frame, frame[:-len(tail)] + insert, tail)
 
 
 def _service_check(kind, value, depth=0):
@@ -9100,6 +10112,108 @@ def _service_check(kind, value, depth=0):
                 _service_check(field_kind, item, depth + 1)
     if not valid:
         raise Refusal("wrong_type", 0)
+
+
+def _with_call_wait(transport, wait_ms):
+    # The transport with its own time limit widened by wait_ms, the time the
+    # receiver may hold this call's reply, when it offers with_call_wait as
+    # abstraction.ipc.FrameTransport does; any other transport is unchanged.
+    widen = getattr(transport, "with_call_wait", None)
+    if widen is None or type(wait_ms) is not int or wait_ms <= 0:
+        return transport
+    return widen(wait_ms)
+
+
+class ListRestart(Exception):
+    """A list helper's report of a gap after it gave items: the next step reads
+    the list again from its first item. Drop what this reading gave."""
+
+    def __init__(self, service, method):
+        super().__init__(f"{service} {method}: the list restarts after a gap")
+        self.service = service
+        self.method = method
+
+
+class ListRefusal(Exception):
+    """Ends a list helper when a page answers outcome, which is neither the
+    list's page word nor gap, or stalled: a page whose next cursor is the one
+    just asked for, or a gap directly after a restart. page is that page
+    record."""
+
+    def __init__(self, service, method, outcome, page):
+        super().__init__(f"{service} {method}: list refused: {outcome}")
+        self.service = service
+        self.method = method
+        self.outcome = outcome
+        self.page = page
+
+
+class _ListItems:
+    # A follower (follow=True) reads an observation: pages answers whose outcome
+    # is in pages from cursor, never ends by itself, keeps a repeated cursor and
+    # asks again after a call's error.
+    def __init__(self, read, service, method, pages, items, next, end, cursor="", gap="gap", follow=False):
+        self._read, self._service, self._method = read, service, method
+        self._pages, self._items_name, self._next, self._end = pages, items, next, end
+        self._gap, self._follow = gap, follow
+        self._cursor, self._held, self._items, self._at, self._last, self._done = cursor, False, [], 0, False, False
+        self._restarted, self._stalled = False, None
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        while True:
+            if self._at < len(self._items):
+                item = self._items[self._at]
+                self._at += 1
+                self._held = True
+                return item
+            if self._done or self._last:
+                self._done = True
+                raise StopIteration
+            if self._stalled is not None:
+                self._done = True
+                raise ListRefusal(self._service, self._method, "stalled", self._stalled)
+            try:
+                page = self._read(self._cursor)
+            except BaseException:
+                # A follower's next step asks again from the last cursor.
+                self._done = not self._follow
+                raise
+            outcome = getattr(page.outcome, "value", page.outcome)
+            if outcome == self._gap:
+                if self._restarted:
+                    self._done = True
+                    raise ListRefusal(self._service, self._method, "stalled", page)
+                self._restarted, self._cursor = True, ""
+                if self._held:
+                    self._held = False
+                    raise ListRestart(self._service, self._method)
+                continue
+            if outcome not in self._pages:
+                self._done = True
+                raise ListRefusal(self._service, self._method, outcome, page)
+            self._items, self._at = [page] if self._items_name is None else getattr(page, self._items_name), 0
+            asked, self._cursor, self._restarted = self._cursor, getattr(page, self._next), False
+            self._last = not self._follow and (self._cursor == "" or (self._end is not None and getattr(page, self._end)))
+            if not self._follow and not self._last and self._cursor == asked:
+                self._stalled = page
+
+    def close(self):
+        """Stop the list; the next step ends it."""
+        self._done = True
+
+
+def _list_all(items):
+    out = []
+    while True:
+        try:
+            for item in items:
+                out.append(item)
+            return out
+        except ListRestart:
+            out = []
 
 def service_name(frame):
     """Validate envelope/version for routing; dispatchers validate typed arguments."""
@@ -9343,6 +10457,7 @@ _SERVICE_RECORDS = {
     "ManifestHolders": (ManifestHolders, [("manifest", "Manifest", "never"), ("holds", "list<Hold>", "never"), ]),
     "ObjectHolders": (ObjectHolders, [("object", "Object", "never"), ("store", "string", "never"), ("holds", "list<Hold>", "never"), ]),
     "InventoryPage": (InventoryPage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ("grace_ms", "i64", "never"), ("audit_retention_ms", "i64", "never"), ]),
+    "DamageReport": (DamageReport, [("outcome", "enum", "never"), ]),
     "RemoveResult": (RemoveResult, [("outcome", "enum", "never"), ("holders", "list<Holder>", "never"), ]),
     "ApplicationUsage": (ApplicationUsage, [("holder", "Holder", "never"), ("bytes", "i64", "never"), ("count", "i64", "never"), ]),
     "StoreUsage": (StoreUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("applications", "list<ApplicationUsage>", "never"), ("unattributed", "i64", "never"), ("budget", "i64", "absent"), ]),
@@ -9371,12 +10486,19 @@ _SERVICE_RECORDS = {
     "OAInventoryHoldersArguments": (_InventoryHoldersArguments, [("target", "string", "never"), ]),
     "OAInventoryUnheldArguments": (_InventoryUnheldArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAInventoryFindArguments": (_InventoryFindArguments, [("digest", "string", "never"), ]),
+    "OAInventoryReportDamageArguments": (_InventoryReportDamageArguments, [("digest", "string", "never"), ("target", "string", "never"), ]),
+    "OAStorageOperatorListArguments": (_StorageOperatorListArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
+    "OAStorageOperatorListStoreArguments": (_StorageOperatorListStoreArguments, [("store", "string", "never"), ("continuation", "string", "never"), ("limit", "i64", "never"), ]),
+    "OAStorageOperatorHoldersArguments": (_StorageOperatorHoldersArguments, [("target", "string", "never"), ]),
+    "OAStorageOperatorUnheldArguments": (_StorageOperatorUnheldArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
+    "OAStorageOperatorFindArguments": (_StorageOperatorFindArguments, [("digest", "string", "never"), ]),
     "OAContentRemoverRemoveArguments": (_ContentRemoverRemoveArguments, [("target", "string", "never"), ]),
     "OAContentRemoverUsageArguments": (_ContentRemoverUsageArguments, []),
     "OAInventorySourceDescribeArguments": (_InventorySourceDescribeArguments, []),
     "OAInventorySourceSnapshotArguments": (_InventorySourceSnapshotArguments, [("continuation", "string", "never"), ("limit", "i64", "never"), ]),
     "OAInventorySourceObserveArguments": (_InventorySourceObserveArguments, [("cursor", "string", "never"), ("max_changes", "i64", "never"), ("wait_ms", "i64", "never"), ]),
     "OAInventorySourceVerifyArguments": (_InventorySourceVerifyArguments, [("target", "string", "never"), ]),
+    "OAInventorySourceRecheckArguments": (_InventorySourceRecheckArguments, [("digest", "string", "never"), ("target", "string", "never"), ]),
     "OAInventorySourceRemoveArguments": (_InventorySourceRemoveArguments, [("target", "string", "never"), ]),
     "OAServiceFrame": (_ServiceFrame, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("arguments", "json", "never"), ("timeout_ms", "i64", "absent"), ]),
     "OAServiceReply": (_ServiceReply, [("version", "i32", "never"), ("service", "string", "never"), ("method", "string", "never"), ("ok", "bool", "never"), ("payload", "json", "never"), ]),
@@ -9402,12 +10524,19 @@ _SERVICE_RECORDS = {
     "OAInventoryHoldersResult": (_InventoryHoldersResult, [("value", "InventoryPage", "never"), ]),
     "OAInventoryUnheldResult": (_InventoryUnheldResult, [("value", "InventoryPage", "never"), ]),
     "OAInventoryFindResult": (_InventoryFindResult, [("value", "InventoryPage", "never"), ]),
+    "OAInventoryReportDamageResult": (_InventoryReportDamageResult, [("value", "DamageReport", "never"), ]),
+    "OAStorageOperatorListResult": (_StorageOperatorListResult, [("value", "InventoryPage", "never"), ]),
+    "OAStorageOperatorListStoreResult": (_StorageOperatorListStoreResult, [("value", "InventoryPage", "never"), ]),
+    "OAStorageOperatorHoldersResult": (_StorageOperatorHoldersResult, [("value", "InventoryPage", "never"), ]),
+    "OAStorageOperatorUnheldResult": (_StorageOperatorUnheldResult, [("value", "InventoryPage", "never"), ]),
+    "OAStorageOperatorFindResult": (_StorageOperatorFindResult, [("value", "InventoryPage", "never"), ]),
     "OAContentRemoverRemoveResult": (_ContentRemoverRemoveResult, [("value", "RemoveResult", "never"), ]),
     "OAContentRemoverUsageResult": (_ContentRemoverUsageResult, [("value", "StoreUsageResult", "never"), ]),
     "OAInventorySourceDescribeResult": (_InventorySourceDescribeResult, [("value", "SourceDescription", "never"), ]),
     "OAInventorySourceSnapshotResult": (_InventorySourceSnapshotResult, [("value", "SourcePage", "never"), ]),
     "OAInventorySourceObserveResult": (_InventorySourceObserveResult, [("value", "SourcePage", "never"), ]),
     "OAInventorySourceVerifyResult": (_InventorySourceVerifyResult, [("value", "SourcePage", "never"), ]),
+    "OAInventorySourceRecheckResult": (_InventorySourceRecheckResult, [("value", "SourcePage", "never"), ]),
     "OAInventorySourceRemoveResult": (_InventorySourceRemoveResult, [("value", "RemoveResult", "never"), ]),
 }
 
@@ -9931,7 +11060,7 @@ class ContentChangesClient(ContentChanges):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_content_changes_observe_arguments, _args, 1)
         _service_decode(_read_oa_content_changes_observe_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-changes@1", "Observe", _arguments), "abstraction.storage/content-changes@1", "Observe")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.storage/content-changes@1", "Observe", _arguments), "abstraction.storage/content-changes@1", "Observe")
         _result = _service_decode(_read_oa_content_changes_observe_result, _payload, 1)
         return _result.value
 
@@ -9946,6 +11075,32 @@ class ContentChangesClient(ContentChanges):
         _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/content-changes@1", "List", _arguments), "abstraction.storage/content-changes@1", "List")
         _result = _service_decode(_read_oa_content_changes_list_result, _payload, 1)
         return _result.value
+
+    def list_pages(self, limit: int):
+        """list_pages gives every page of List whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list(_list_cursor, limit), "abstraction.storage/content-changes@1", "List", ("page",), None, "continuation", "complete")
+
+    def list_items(self, limit: int):
+        """list_items gives the items of every page of List in order, from the first page.
+        It holds one page. A gap before any item starts the list again silently.
+        A gap after items reports ListRestart, and the next step gives the list again
+        from its first item: drop what this reading gave. Another outcome ends the list
+        with ListRefusal, and a call's error ends it unchanged. A page whose next cursor
+        is the one just asked for, or a gap directly after a restart, ends it with
+        ListRefusal "stalled". The client's deadline and cancel apply; the helper adds
+        no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list(_list_cursor, limit), "abstraction.storage/content-changes@1", "List", ("page",), "objects", "continuation", "complete")
+
+    def list_all(self, limit: int) -> list[ListedObject]:
+        """list_all returns every item of one complete reading of List. A gap discards
+        what it read and starts again."""
+        return _list_all(self.list_items(limit))
 
 
 class ContentChangesDispatcher:
@@ -10395,6 +11550,22 @@ class Inventory:
         it."""
         raise NotImplementedError
 
+    def report_damage(self, digest: str, target: str) -> DamageReport:
+        """Tells the inventory that bytes this caller read for digest did not hash
+        to it. target names one manifest id or one store/locator object carrying
+        digest. An empty target means every file carrying digest. The answer is
+        a DamageReport and comes at once. The program that keeps each named file
+        reads it again in the background and records the digest its bytes have.
+        A file is read again at most once until it changes on disk. When the
+        bytes differ, Find no longer lists the file under digest, and Observe
+        reports the file removed and added again. When the bytes are good, Find
+        still lists it and Observe reports nothing. No file is changed or
+        removed. To get a good copy, download digest again. The runtime does so
+        by itself for a model it downloaded and knows a source for. A caller
+        without content.read for digest reads not_found. An earlier inventory@1
+        returns unknown_method."""
+        raise NotImplementedError
+
 
 class InventoryClient(Inventory):
     """Calls abstraction.storage/inventory@1 through a transport that exchanges frames."""
@@ -10414,6 +11585,16 @@ class InventoryClient(Inventory):
         _result = _service_decode(_read_oa_inventory_list_result, _payload, 1)
         return _result.value
 
+    def list_pages(self, limit: int):
+        """list_pages gives every page of List whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list(_list_cursor, limit), "abstraction.storage/inventory@1", "List", ("page",), None, "continuation", "complete")
+
     def list_store(self, store: str, continuation: str, limit: int) -> InventoryPage:
         _service_check("string", store)
         _service_check("string", continuation)
@@ -10427,6 +11608,16 @@ class InventoryClient(Inventory):
         _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "ListStore", _arguments), "abstraction.storage/inventory@1", "ListStore")
         _result = _service_decode(_read_oa_inventory_list_store_result, _payload, 1)
         return _result.value
+
+    def list_store_pages(self, store: str, limit: int):
+        """list_store_pages gives every page of ListStore whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list_store(store, _list_cursor, limit), "abstraction.storage/inventory@1", "ListStore", ("page",), None, "continuation", "complete")
 
     def holders(self, target: str) -> InventoryPage:
         _service_check("string", target)
@@ -10450,6 +11641,16 @@ class InventoryClient(Inventory):
         _result = _service_decode(_read_oa_inventory_unheld_result, _payload, 1)
         return _result.value
 
+    def unheld_pages(self, limit: int):
+        """unheld_pages gives every page of Unheld whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.unheld(_list_cursor, limit), "abstraction.storage/inventory@1", "Unheld", ("page",), None, "continuation", "complete")
+
     def find(self, digest: str) -> InventoryPage:
         _service_check("string", digest)
         _args = _InventoryFindArguments()
@@ -10458,6 +11659,18 @@ class InventoryClient(Inventory):
         _service_decode(_read_oa_inventory_find_arguments, _arguments, 1)
         _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "Find", _arguments), "abstraction.storage/inventory@1", "Find")
         _result = _service_decode(_read_oa_inventory_find_result, _payload, 1)
+        return _result.value
+
+    def report_damage(self, digest: str, target: str) -> DamageReport:
+        _service_check("string", digest)
+        _service_check("string", target)
+        _args = _InventoryReportDamageArguments()
+        _args.digest = digest
+        _args.target = target
+        _arguments = _service_encode(_write_oa_inventory_report_damage_arguments, _args, 1)
+        _service_decode(_read_oa_inventory_report_damage_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory@1", "ReportDamage", _arguments), "abstraction.storage/inventory@1", "ReportDamage")
+        _result = _service_decode(_read_oa_inventory_report_damage_result, _payload, 1)
         return _result.value
 
 
@@ -10506,6 +11719,8 @@ class InventoryDispatcher:
             raise DispatchError("wrong_mode")
         if request.method == "Find":
             raise DispatchError("wrong_mode")
+        if request.method == "ReportDamage":
+            raise DispatchError("wrong_mode")
         raise DispatchError("unknown_method")
 
     def exchange_frame(self, frame, closed=None):
@@ -10534,6 +11749,9 @@ class InventoryDispatcher:
             if request.method == "Find":
                 args = _service_decode(_read_oa_inventory_find_arguments, request.arguments, 1)
                 return _service_reply(request, self._invoke_find(args))
+            if request.method == "ReportDamage":
+                args = _service_decode(_read_oa_inventory_report_damage_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_report_damage(args))
             raise DispatchError("unknown_method")
         except (ServiceError, DispatchError, Refusal) as error:
             failure = error
@@ -10594,6 +11812,273 @@ class InventoryDispatcher:
             _handler_failed("abstraction.storage/inventory@1", "Find")
             raise ServiceError("internal", "handler failed") from None
         payload = _service_result(_InventoryFindResult, _write_oa_inventory_find_result, _read_oa_inventory_find_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_report_damage(self, args):
+        try:
+            result = self.handler.report_damage(args.digest, args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory@1", "ReportDamage")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventoryReportDamageResult, _write_oa_inventory_report_damage_result, _read_oa_inventory_report_damage_result, "DamageReport", result)
+        return payload
+
+
+class StorageOperator:
+    """The person's view of everything this computer's storage inventory composes,
+    for the operator programs installed with the runtime. Each method answers as
+    its inventory@1 namesake and filters no record through content.read. It
+    returns facts about stored content and never its bytes: reading bytes still
+    needs content.read on the digest. Every other caller is refused forbidden
+    and asked nothing. A continuation belongs to its caller and to this service.
+    An earlier runtime serves no abstraction.storage/operator@1: resolution
+    finds no provider, or its endpoint answers unknown_service."""
+
+    def list(self, continuation: str, limit: int) -> InventoryPage:
+        """inventory@1 List for the person's operator programs: every composed
+        manifest, stray object and dangling reference, with no record filtered
+        by digest. limit 1..256. Gated by abstraction.storage/operator.read on
+        resource abstraction.storage/operator@1 before any source is read and
+        again before a page returns (STO-I11)."""
+        raise NotImplementedError
+
+    def list_store(self, store: str, continuation: str, limit: int) -> InventoryPage:
+        """inventory@1 ListStore with no record filtered by digest. Gated as List."""
+        raise NotImplementedError
+
+    def holders(self, target: str) -> InventoryPage:
+        """inventory@1 Holders with no record filtered by digest. Gated as List."""
+        raise NotImplementedError
+
+    def unheld(self, continuation: str, limit: int) -> InventoryPage:
+        """inventory@1 Unheld with no record filtered by digest. Gated as List."""
+        raise NotImplementedError
+
+    def find(self, digest: str) -> InventoryPage:
+        """inventory@1 Find with no record filtered by digest. Gated as List."""
+        raise NotImplementedError
+
+
+class StorageOperatorClient(StorageOperator):
+    """Calls abstraction.storage/operator@1 through a transport that exchanges frames."""
+
+    def __init__(self, transport):
+        self._transport = transport
+
+    def list(self, continuation: str, limit: int) -> InventoryPage:
+        _service_check("string", continuation)
+        _service_check("i64", limit)
+        _args = _StorageOperatorListArguments()
+        _args.continuation = continuation
+        _args.limit = limit
+        _arguments = _service_encode(_write_oa_storage_operator_list_arguments, _args, 1)
+        _service_decode(_read_oa_storage_operator_list_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/operator@1", "List", _arguments), "abstraction.storage/operator@1", "List")
+        _result = _service_decode(_read_oa_storage_operator_list_result, _payload, 1)
+        return _result.value
+
+    def list_pages(self, limit: int):
+        """list_pages gives every page of List whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list(_list_cursor, limit), "abstraction.storage/operator@1", "List", ("page",), None, "continuation", "complete")
+
+    def list_store(self, store: str, continuation: str, limit: int) -> InventoryPage:
+        _service_check("string", store)
+        _service_check("string", continuation)
+        _service_check("i64", limit)
+        _args = _StorageOperatorListStoreArguments()
+        _args.store = store
+        _args.continuation = continuation
+        _args.limit = limit
+        _arguments = _service_encode(_write_oa_storage_operator_list_store_arguments, _args, 1)
+        _service_decode(_read_oa_storage_operator_list_store_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/operator@1", "ListStore", _arguments), "abstraction.storage/operator@1", "ListStore")
+        _result = _service_decode(_read_oa_storage_operator_list_store_result, _payload, 1)
+        return _result.value
+
+    def list_store_pages(self, store: str, limit: int):
+        """list_store_pages gives every page of ListStore whole, in order, from the first page.
+        A gap before any page starts the list again silently. A gap after pages reports
+        ListRestart, and the next step gives the list again from its first page: drop
+        what this reading gave. Another outcome ends the list with ListRefusal, and a
+        call's error ends it unchanged. A page whose next cursor is the one just asked
+        for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+        The client's deadline and cancel apply; the helper adds no time and no limit."""
+        return _ListItems(lambda _list_cursor: self.list_store(store, _list_cursor, limit), "abstraction.storage/operator@1", "ListStore", ("page",), None, "continuation", "complete")
+
+    def holders(self, target: str) -> InventoryPage:
+        _service_check("string", target)
+        _args = _StorageOperatorHoldersArguments()
+        _args.target = target
+        _arguments = _service_encode(_write_oa_storage_operator_holders_arguments, _args, 1)
+        _service_decode(_read_oa_storage_operator_holders_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/operator@1", "Holders", _arguments), "abstraction.storage/operator@1", "Holders")
+        _result = _service_decode(_read_oa_storage_operator_holders_result, _payload, 1)
+        return _result.value
+
+    def unheld(self, continuation: str, limit: int) -> InventoryPage:
+        _service_check("string", continuation)
+        _service_check("i64", limit)
+        _args = _StorageOperatorUnheldArguments()
+        _args.continuation = continuation
+        _args.limit = limit
+        _arguments = _service_encode(_write_oa_storage_operator_unheld_arguments, _args, 1)
+        _service_decode(_read_oa_storage_operator_unheld_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/operator@1", "Unheld", _arguments), "abstraction.storage/operator@1", "Unheld")
+        _result = _service_decode(_read_oa_storage_operator_unheld_result, _payload, 1)
+        return _result.value
+
+    def find(self, digest: str) -> InventoryPage:
+        _service_check("string", digest)
+        _args = _StorageOperatorFindArguments()
+        _args.digest = digest
+        _arguments = _service_encode(_write_oa_storage_operator_find_arguments, _args, 1)
+        _service_decode(_read_oa_storage_operator_find_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/operator@1", "Find", _arguments), "abstraction.storage/operator@1", "Find")
+        _result = _service_decode(_read_oa_storage_operator_find_result, _payload, 1)
+        return _result.value
+
+
+class StorageOperatorDispatcher:
+    """Answers abstraction.storage/operator@1 frames with handler, an object with StorageOperator's methods.
+
+    Every argument is decoded and validated before the handler is called.
+    A handler's ServiceError becomes the reply's code and message; any other
+    exception reads internal and is written to standard error, and a
+    result the contract refuses reads invalid_result. A handler method
+    ready() returning (bool, str), and describe_metadata() returning
+    (guarantees, capabilities), feed endpoint@1 Describe.
+    """
+
+    def __init__(self, handler):
+        self.handler = handler
+
+    def service_contract(self):
+        """The wire name serve_endpoint routes this dispatcher's frames by."""
+        return "abstraction.storage/operator@1"
+
+    def describe_service(self):
+        """(contract, ready, why) as abstraction.facade/endpoint@1 Describe lists it."""
+        ready = getattr(self.handler, "ready", None)
+        if ready is None:
+            return "abstraction.storage/operator@1", True, ""
+        ok, why = ready()
+        return "abstraction.storage/operator@1", bool(ok), "" if ok else why
+
+    def describe_service_metadata(self):
+        """The handler's optional (guarantees, capabilities) display facts."""
+        metadata = getattr(self.handler, "describe_metadata", None)
+        return metadata() if metadata is not None else ([], {})
+
+    def write_frame(self, frame):
+        request = _service_payload(frame)
+        if request.service != "abstraction.storage/operator@1":
+            raise DispatchError("unknown_service")
+        if request.method == "List":
+            raise DispatchError("wrong_mode")
+        if request.method == "ListStore":
+            raise DispatchError("wrong_mode")
+        if request.method == "Holders":
+            raise DispatchError("wrong_mode")
+        if request.method == "Unheld":
+            raise DispatchError("wrong_mode")
+        if request.method == "Find":
+            raise DispatchError("wrong_mode")
+        raise DispatchError("unknown_method")
+
+    def exchange_frame(self, frame, closed=None):
+        """Answers frame. closed, a threading.Event the receiver sets when the
+        caller's connection closes, and the frame's timeout_ms make the
+        CallContext the handler reads through call_context()."""
+        request = _service_payload(frame)
+        if request.service == "abstraction.facade/endpoint@1":
+            return _describe_endpoint(request, "", "", (self,))
+        if request.service != "abstraction.storage/operator@1":
+            return _service_reply(request, "", DispatchError("unknown_service"))
+        token = _CALL.set(_call_context(request, closed))
+        try:
+            if request.method == "List":
+                args = _service_decode(_read_oa_storage_operator_list_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list(args))
+            if request.method == "ListStore":
+                args = _service_decode(_read_oa_storage_operator_list_store_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_list_store(args))
+            if request.method == "Holders":
+                args = _service_decode(_read_oa_storage_operator_holders_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_holders(args))
+            if request.method == "Unheld":
+                args = _service_decode(_read_oa_storage_operator_unheld_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_unheld(args))
+            if request.method == "Find":
+                args = _service_decode(_read_oa_storage_operator_find_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_find(args))
+            raise DispatchError("unknown_method")
+        except (ServiceError, DispatchError, Refusal) as error:
+            failure = error
+        finally:
+            _CALL.reset(token)
+        return _service_reply(request, "", failure)
+
+    def _invoke_list(self, args):
+        try:
+            result = self.handler.list(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/operator@1", "List")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_StorageOperatorListResult, _write_oa_storage_operator_list_result, _read_oa_storage_operator_list_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_list_store(self, args):
+        try:
+            result = self.handler.list_store(args.store, args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/operator@1", "ListStore")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_StorageOperatorListStoreResult, _write_oa_storage_operator_list_store_result, _read_oa_storage_operator_list_store_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_holders(self, args):
+        try:
+            result = self.handler.holders(args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/operator@1", "Holders")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_StorageOperatorHoldersResult, _write_oa_storage_operator_holders_result, _read_oa_storage_operator_holders_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_unheld(self, args):
+        try:
+            result = self.handler.unheld(args.continuation, args.limit)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/operator@1", "Unheld")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_StorageOperatorUnheldResult, _write_oa_storage_operator_unheld_result, _read_oa_storage_operator_unheld_result, "InventoryPage", result)
+        return payload
+
+    def _invoke_find(self, args):
+        try:
+            result = self.handler.find(args.digest)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/operator@1", "Find")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_StorageOperatorFindResult, _write_oa_storage_operator_find_result, _read_oa_storage_operator_find_result, "InventoryPage", result)
         return payload
 
 
@@ -10763,6 +12248,20 @@ class InventorySource:
         bases."""
         raise NotImplementedError
 
+    def recheck(self, digest: str, target: str) -> SourcePage:
+        """A reader reported that bytes it read for digest did not hash to it. The
+        source answers page with empty lists at once. That answer means the
+        report was received; it says nothing about the bytes. In the background
+        the source reads each file of target carrying digest again, or every
+        file carrying digest when target is empty. A file is read again at most
+        once until it changes on disk. The source records the digest the bytes
+        have and marks the record as read again after a report. The verdict
+        comes through Observe. A file whose bytes differ appears as removed and
+        then added on its target. A file whose bytes are good produces no
+        change. Nothing is changed or removed on disk. A source of an earlier
+        version answers unknown_method."""
+        raise NotImplementedError
+
     def remove(self, target: str) -> RemoveResult:
         """Only when capabilities lists remove: remove through the owning program's
         own semantics and update its index. Otherwise unsupported."""
@@ -10805,7 +12304,7 @@ class InventorySourceClient(InventorySource):
         _args.wait_ms = wait_ms
         _arguments = _service_encode(_write_oa_inventory_source_observe_arguments, _args, 1)
         _service_decode(_read_oa_inventory_source_observe_arguments, _arguments, 1)
-        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Observe", _arguments), "abstraction.storage/inventory-source@1", "Observe")
+        _payload = _service_response(_service_exchange(_with_call_wait(self._transport, wait_ms), "abstraction.storage/inventory-source@1", "Observe", _arguments), "abstraction.storage/inventory-source@1", "Observe")
         _result = _service_decode(_read_oa_inventory_source_observe_result, _payload, 1)
         return _result.value
 
@@ -10817,6 +12316,18 @@ class InventorySourceClient(InventorySource):
         _service_decode(_read_oa_inventory_source_verify_arguments, _arguments, 1)
         _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Verify", _arguments), "abstraction.storage/inventory-source@1", "Verify")
         _result = _service_decode(_read_oa_inventory_source_verify_result, _payload, 1)
+        return _result.value
+
+    def recheck(self, digest: str, target: str) -> SourcePage:
+        _service_check("string", digest)
+        _service_check("string", target)
+        _args = _InventorySourceRecheckArguments()
+        _args.digest = digest
+        _args.target = target
+        _arguments = _service_encode(_write_oa_inventory_source_recheck_arguments, _args, 1)
+        _service_decode(_read_oa_inventory_source_recheck_arguments, _arguments, 1)
+        _payload = _service_response(_service_exchange(self._transport, "abstraction.storage/inventory-source@1", "Recheck", _arguments), "abstraction.storage/inventory-source@1", "Recheck")
+        _result = _service_decode(_read_oa_inventory_source_recheck_result, _payload, 1)
         return _result.value
 
     def remove(self, target: str) -> RemoveResult:
@@ -10873,6 +12384,8 @@ class InventorySourceDispatcher:
             raise DispatchError("wrong_mode")
         if request.method == "Verify":
             raise DispatchError("wrong_mode")
+        if request.method == "Recheck":
+            raise DispatchError("wrong_mode")
         if request.method == "Remove":
             raise DispatchError("wrong_mode")
         raise DispatchError("unknown_method")
@@ -10900,6 +12413,9 @@ class InventorySourceDispatcher:
             if request.method == "Verify":
                 args = _service_decode(_read_oa_inventory_source_verify_arguments, request.arguments, 1)
                 return _service_reply(request, self._invoke_verify(args))
+            if request.method == "Recheck":
+                args = _service_decode(_read_oa_inventory_source_recheck_arguments, request.arguments, 1)
+                return _service_reply(request, self._invoke_recheck(args))
             if request.method == "Remove":
                 args = _service_decode(_read_oa_inventory_source_remove_arguments, request.arguments, 1)
                 return _service_reply(request, self._invoke_remove(args))
@@ -10952,6 +12468,17 @@ class InventorySourceDispatcher:
             _handler_failed("abstraction.storage/inventory-source@1", "Verify")
             raise ServiceError("internal", "handler failed") from None
         payload = _service_result(_InventorySourceVerifyResult, _write_oa_inventory_source_verify_result, _read_oa_inventory_source_verify_result, "SourcePage", result)
+        return payload
+
+    def _invoke_recheck(self, args):
+        try:
+            result = self.handler.recheck(args.digest, args.target)
+        except ServiceError:
+            raise
+        except Exception:
+            _handler_failed("abstraction.storage/inventory-source@1", "Recheck")
+            raise ServiceError("internal", "handler failed") from None
+        payload = _service_result(_InventorySourceRecheckResult, _write_oa_inventory_source_recheck_result, _read_oa_inventory_source_recheck_result, "SourcePage", result)
         return payload
 
     def _invoke_remove(self, args):
@@ -11015,6 +12542,7 @@ _NAMED_RECORDS = {
     "ManifestHolders": (ManifestHolders, [("manifest", "Manifest", "never"), ("holds", "list<Hold>", "never"), ]),
     "ObjectHolders": (ObjectHolders, [("object", "Object", "never"), ("store", "string", "never"), ("holds", "list<Hold>", "never"), ]),
     "InventoryPage": (InventoryPage, [("outcome", "enum", "never"), ("stores", "list<Store>", "never"), ("manifests", "list<ManifestHolders>", "never"), ("objects", "list<ObjectHolders>", "never"), ("dangling", "list<Dangling>", "never"), ("continuation", "string", "never"), ("complete", "bool", "never"), ("cursor", "string", "never"), ("grace_ms", "i64", "never"), ("audit_retention_ms", "i64", "never"), ]),
+    "DamageReport": (DamageReport, [("outcome", "enum", "never"), ]),
     "RemoveResult": (RemoveResult, [("outcome", "enum", "never"), ("holders", "list<Holder>", "never"), ]),
     "ApplicationUsage": (ApplicationUsage, [("holder", "Holder", "never"), ("bytes", "i64", "never"), ("count", "i64", "never"), ]),
     "StoreUsage": (StoreUsage, [("free", "i64", "never"), ("floor", "i64", "never"), ("applications", "list<ApplicationUsage>", "never"), ("unattributed", "i64", "never"), ("budget", "i64", "absent"), ]),
@@ -11218,6 +12746,10 @@ def _check_object_holders(v, depth=0, limit=_DEPTH_LIMIT):
 
 def _check_inventory_page(v, depth=0, limit=_DEPTH_LIMIT):
     _named_check("InventoryPage", v, depth, min(limit, _DEPTH_LIMIT))
+
+
+def _check_damage_report(v, depth=0, limit=_DEPTH_LIMIT):
+    _named_check("DamageReport", v, depth, min(limit, _DEPTH_LIMIT))
 
 
 def _check_remove_result(v, depth=0, limit=_DEPTH_LIMIT):
@@ -12464,6 +13996,40 @@ def encode_inventory_page(v):
 
 def decode_inventory_page(data):
     v, n = _decode_inventory_page_at(data, 0, _DEPTH_LIMIT)
+    r = _Reader(bytes(data))
+    r.pos = n
+    r.ws()
+    if r.pos != len(r.buf):
+        raise r.refuse("trailing_bytes")
+    return v
+
+
+def _decode_damage_report_at(data, depth, limit):
+    r = _Reader(bytes(data))
+    if depth < 0 or limit < 1:
+        raise r.refuse("depth_exceeded")
+    r.depth = depth
+    r.limit = min(limit, _DEPTH_LIMIT)
+    r.ws()
+    v = _read_damage_report(r)
+    return v, r.pos
+
+
+def _encode_damage_report_at(v, depth):
+    if depth < 0 or depth >= _DEPTH_LIMIT:
+        raise _Reader(b"").refuse("depth_exceeded")
+    _check_damage_report(v, depth, _DEPTH_LIMIT)
+    out = bytearray()
+    _write_damage_report(out, v, depth)
+    return bytes(out)
+
+
+def encode_damage_report(v):
+    return _encode_damage_report_at(v, 0) + "\n".encode()
+
+
+def decode_damage_report(data):
+    v, n = _decode_damage_report_at(data, 0, _DEPTH_LIMIT)
     r = _Reader(bytes(data))
     r.pos = n
     r.ws()

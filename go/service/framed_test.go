@@ -7,6 +7,7 @@ import (
 	identity "github.com/openabstractions/abstraction-identity"
 	"github.com/openabstractions/abstraction-identity/listen"
 	storage "github.com/openabstractions/abstraction-storage/go"
+	storageapi "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
 	client "github.com/openabstractions/abstraction-storage/go/client"
 	"os"
 	"os/exec"
@@ -76,15 +77,15 @@ func TestFramedStorageAndInstalledCPP(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	c := client.NewWithTransport(listen.FrameClient{Endpoint: endpoint})
-	opened, e := c.Open(ctx, digest)
+	opened, e := storageapi.NewContentReaderClient(c.Transport().WithContext(ctx)).Open(digest)
 	if e != nil || opened.Resource == nil {
 		t.Fatal(opened, e)
 	}
-	read, e := c.Read(ctx, *opened.Resource, 0, 4)
+	read, e := storageapi.NewContentReaderClient(c.Transport().WithContext(ctx)).Read(opened.Resource.Handle, 0, 4)
 	if e != nil || string(read.Chunk.Data) != "cont" {
 		t.Fatal(read, e)
 	}
-	denied, e := c.Open(ctx, "sha256:"+strings.Repeat("b", 64))
+	denied, e := storageapi.NewContentReaderClient(c.Transport().WithContext(ctx)).Open("sha256:" + strings.Repeat("b", 64))
 	if e != nil || denied.Outcome.String() != "forbidden" {
 		t.Fatal(denied, e)
 	}

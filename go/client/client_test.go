@@ -2,7 +2,7 @@ package client
 
 import (
 	api "github.com/openabstractions/abstraction-storage/go/abstraction/storage/content"
-	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
+	"github.com/openabstractions/abstraction-identity/testisolation/personfolders"
 	"os"
 	"testing"
 )

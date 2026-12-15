@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -134,5 +135,43 @@ func TestCatalogueRemoveChecksUnderTheLockAndWaitsOnlyItsDeadline(t *testing.T) 
 	plainKept(t, f, data)
 	if _, err := c.Remove(context.Background(), f.Digest, func(e CatalogueEntry) bool { return e.Object == f.Digest }, func() error { return nil }); err != nil {
 		t.Fatalf("the removal after the lock was released: %v", err)
+	}
+}
+
+// A probe name a stopped damage pass left beside a model's plain file is a
+// second name of that file; the removal takes it with the file. A probe
+// name that holds another file stays.
+func TestCatalogueRemoveTakesALeftoverProbeName(t *testing.T) {
+	b := newIngestBed(t)
+	c := b.catalogueOf(t, true, noReaders)
+	data := bf16Model()
+	f := b.proven(t, "model.safetensors", data)
+	if r := b.packer(t, func(o *PackerOptions) { o.Catalogue = c }).PackOnIngest(context.Background(), f); r.Outcome != IngestPacked {
+		t.Fatalf("outcome %+v", r)
+	}
+	probe := f.Path + linkcheckSuffix
+	if err := os.Link(f.Path, probe); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Remove(context.Background(), f.Digest, nil, nil); err != nil {
+		t.Fatalf("removal with a leftover probe name: %v", err)
+	}
+	for _, p := range []string{f.Path, probe} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			t.Fatalf("%s stands: %v", p, err)
+		}
+	}
+	other := filepath.Join(t.TempDir(), "other")
+	if err := os.WriteFile(other, []byte("other"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(probe, []byte("another file"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if dropLinkcheck(other, probe, t.Logf) {
+		t.Fatal("a probe name of another file was removed")
+	}
+	if _, err := os.Lstat(probe); err != nil {
+		t.Fatalf("the probe name of another file is gone: %v", err)
 	}
 }

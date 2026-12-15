@@ -28,7 +28,7 @@ func DefaultProviderStateRoot() (string, error) {
 }
 
 // DefaultEngineDir names an engine copy under AccountData's
-// OpenAbstractions/engines, the folder ModelHost and PyTorch share. It
+// OpenAbstractions/engines, the folder the engines share. It
 // returns AccountData's refusal.
 func DefaultEngineDir(engine, release string) (string, error) {
 	return engineDir(Current(), os.UserCacheDir, engine, release)

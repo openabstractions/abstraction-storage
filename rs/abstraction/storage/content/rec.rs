@@ -1401,6 +1401,62 @@ impl ::std::cmp::PartialEq<&str> for InventoryOutcome {
     }
 }
 
+/// The closed vocabulary DamageReportOutcome. A reader refuses a name it does not list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum DamageReportOutcome {
+    Accepted,
+    NotFound,
+    Invalid,
+    Forbidden,
+    Unavailable,
+}
+
+impl DamageReportOutcome {
+    /// Every member, in declaration order.
+    pub const ALL: [Self; 5] = [Self::Accepted, Self::NotFound, Self::Invalid, Self::Forbidden, Self::Unavailable];
+
+    /// The member's name on the wire.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::NotFound => "not_found",
+            Self::Invalid => "invalid",
+            Self::Forbidden => "forbidden",
+            Self::Unavailable => "unavailable",
+        }
+    }
+
+    /// The member a wire name spells, or `None` for a name this vocabulary refuses.
+    pub fn from_wire(name: &str) -> ::std::option::Option<Self> {
+        match name {
+            "accepted" => Some(Self::Accepted),
+            "not_found" => Some(Self::NotFound),
+            "invalid" => Some(Self::Invalid),
+            "forbidden" => Some(Self::Forbidden),
+            "unavailable" => Some(Self::Unavailable),
+            _ => None,
+        }
+    }
+}
+
+impl ::std::fmt::Display for DamageReportOutcome {
+    fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl ::std::cmp::PartialEq<str> for DamageReportOutcome {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}
+
+impl ::std::cmp::PartialEq<&str> for DamageReportOutcome {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
 /// The closed vocabulary RemoveOutcome. A reader refuses a name it does not list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RemoveOutcome {
@@ -2127,6 +2183,21 @@ pub struct InventoryPage {
     pub audit_retention_ms: i64,
 }
 
+/// The answer to ReportDamage. It arrives at once, before any file is read
+/// again. accepted: the program that keeps the file took the report and reads
+/// the file again in the background. accepted does not confirm damage. Watch
+/// Find or Observe for the result. not_found: this caller may not read digest.
+/// Nothing happens. invalid: digest is not sha256: followed by 64 hex digits,
+/// or target is longer than 1024 bytes. Correct the call and send it again.
+/// forbidden: the call carries no caller identity. Call through a connection
+/// that names the caller. unavailable: no program that keeps files took the
+/// report, or the permission check or inventory is down. Send the report again
+/// later. No file is changed or removed for any answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DamageReport {
+    pub outcome: DamageReportOutcome,
+}
+
 /// held carries the holders whose declared or verified holds prevented removal;
 /// other outcomes carry none.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -2330,6 +2401,41 @@ struct OAInventoryFindArguments {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAInventoryReportDamageArguments {
+    digest: ::std::string::String,
+    target: ::std::string::String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAStorageOperatorListArguments {
+    continuation: ::std::string::String,
+    limit: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAStorageOperatorListStoreArguments {
+    store: ::std::string::String,
+    continuation: ::std::string::String,
+    limit: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAStorageOperatorHoldersArguments {
+    target: ::std::string::String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAStorageOperatorUnheldArguments {
+    continuation: ::std::string::String,
+    limit: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAStorageOperatorFindArguments {
+    digest: ::std::string::String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct OAContentRemoverRemoveArguments {
     target: ::std::string::String,
 }
@@ -2357,6 +2463,12 @@ struct OAInventorySourceObserveArguments {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct OAInventorySourceVerifyArguments {
+    target: ::std::string::String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct OAInventorySourceRecheckArguments {
+    digest: ::std::string::String,
     target: ::std::string::String,
 }
 
@@ -2495,6 +2607,36 @@ struct OAInventoryFindResult {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+struct OAInventoryReportDamageResult {
+    value: DamageReport,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAStorageOperatorListResult {
+    value: InventoryPage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAStorageOperatorListStoreResult {
+    value: InventoryPage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAStorageOperatorHoldersResult {
+    value: InventoryPage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAStorageOperatorUnheldResult {
+    value: InventoryPage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAStorageOperatorFindResult {
+    value: InventoryPage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct OAContentRemoverRemoveResult {
     value: RemoveResult,
 }
@@ -2521,6 +2663,11 @@ struct OAInventorySourceObserveResult {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct OAInventorySourceVerifyResult {
+    value: SourcePage,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OAInventorySourceRecheckResult {
     value: SourcePage,
 }
 
@@ -3616,6 +3763,18 @@ fn enc_inventory_page(out: &mut ::std::vec::Vec<u8>, v: &InventoryPage, depth: i
     out.push(b'}');
 }
 
+fn enc_damage_report(out: &mut ::std::vec::Vec<u8>, v: &DamageReport, depth: i32) {
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out.extend_from_slice(b": ");
+    esc(out, v.outcome.as_str());
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
 fn enc_remove_result(out: &mut ::std::vec::Vec<u8>, v: &RemoveResult, depth: i32) {
     out.push(b'{');
     out.push(b'\n');
@@ -4230,6 +4389,124 @@ fn enc_oa_inventory_find_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAInventor
     out.push(b'}');
 }
 
+fn enc_oa_inventory_report_damage_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAInventoryReportDamageArguments, depth: i32) {
+    let n = v.digest.len();
+    if n > 71 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    let n = v.target.len();
+    if n > 1024 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out.extend_from_slice(b": ");
+    esc(out, &v.digest);
+    out.push(b',');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "target");
+    out.extend_from_slice(b": ");
+    esc(out, &v.target);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_storage_operator_list_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAStorageOperatorListArguments, depth: i32) {
+    let n = v.continuation.len();
+    if n > 256 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out.extend_from_slice(b": ");
+    esc(out, &v.continuation);
+    out.push(b',');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out.extend_from_slice(b": ");
+    num(out, v.limit);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_storage_operator_list_store_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAStorageOperatorListStoreArguments, depth: i32) {
+    let n = v.store.len();
+    if !(1..=256).contains(&n) { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    let n = v.continuation.len();
+    if n > 256 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "store");
+    out.extend_from_slice(b": ");
+    esc(out, &v.store);
+    out.push(b',');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out.extend_from_slice(b": ");
+    esc(out, &v.continuation);
+    out.push(b',');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out.extend_from_slice(b": ");
+    num(out, v.limit);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_storage_operator_holders_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAStorageOperatorHoldersArguments, depth: i32) {
+    let n = v.target.len();
+    if !(1..=1024).contains(&n) { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "target");
+    out.extend_from_slice(b": ");
+    esc(out, &v.target);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_storage_operator_unheld_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAStorageOperatorUnheldArguments, depth: i32) {
+    let n = v.continuation.len();
+    if n > 256 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out.extend_from_slice(b": ");
+    esc(out, &v.continuation);
+    out.push(b',');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out.extend_from_slice(b": ");
+    num(out, v.limit);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_storage_operator_find_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAStorageOperatorFindArguments, depth: i32) {
+    let n = v.digest.len();
+    if n > 135 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out.extend_from_slice(b": ");
+    esc(out, &v.digest);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
 fn enc_oa_content_remover_remove_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAContentRemoverRemoveArguments, depth: i32) {
     out.push(b'{');
     out.push(b'\n');
@@ -4296,6 +4573,28 @@ fn enc_oa_inventory_source_observe_arguments(out: &mut ::std::vec::Vec<u8>, v: &
 
 fn enc_oa_inventory_source_verify_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAInventorySourceVerifyArguments, depth: i32) {
     out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "target");
+    out.extend_from_slice(b": ");
+    esc(out, &v.target);
+    out.push(b'\n');
+    pad(out, depth);
+    out.push(b'}');
+}
+
+fn enc_oa_inventory_source_recheck_arguments(out: &mut ::std::vec::Vec<u8>, v: &OAInventorySourceRecheckArguments, depth: i32) {
+    let n = v.digest.len();
+    if n > 71 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    let n = v.target.len();
+    if n > 1024 { std::panic::panic_any(Refusal{word:"bad_value",offset:0}); }
+    out.push(b'{');
+    out.push(b'\n');
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out.extend_from_slice(b": ");
+    esc(out, &v.digest);
+    out.push(b',');
     out.push(b'\n');
     pad(out, depth + 1);
     esc(out, "target");
@@ -7884,6 +8183,63 @@ fn decode_inventory_page(r: &mut Reader) -> ::std::result::Result<InventoryPage,
     })
 }
 
+fn decode_damage_report(r: &mut Reader) -> ::std::result::Result<DamageReport, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_outcome: ::std::option::Option<::std::string::String> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "outcome" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_outcome = Some(r.string()?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_outcome) = field_outcome.as_deref().and_then(DamageReportOutcome::from_wire) else {
+        return r.refuse("bad_enum");
+    };
+    Ok(DamageReport {
+        outcome: field_outcome,
+    })
+}
+
 fn decode_remove_result(r: &mut Reader) -> ::std::result::Result<RemoveResult, Refusal> {
     if r.at() != b'{' {
         return r.refuse("wrong_type");
@@ -9801,6 +10157,391 @@ fn decode_oa_inventory_find_arguments(r: &mut Reader) -> ::std::result::Result<O
     })
 }
 
+fn decode_oa_inventory_report_damage_arguments(r: &mut Reader) -> ::std::result::Result<OAInventoryReportDamageArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_digest: ::std::string::String = ::std::default::Default::default();
+    let mut field_target: ::std::string::String = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "digest" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_digest = r.string()?;
+                }
+                "target" => {
+                    if seen & 2 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 2;
+                    field_target = r.string()?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 3 != 3 {
+        return r.refuse("missing_field");
+    }
+    let n = field_digest.len();
+    if n > 71 { return r.refuse("bad_value"); }
+    let n = field_target.len();
+    if n > 1024 { return r.refuse("bad_value"); }
+    Ok(OAInventoryReportDamageArguments {
+        digest: field_digest,
+        target: field_target,
+    })
+}
+
+fn decode_oa_storage_operator_list_arguments(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorListArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_continuation: ::std::string::String = ::std::default::Default::default();
+    let mut field_limit: i64 = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "continuation" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_continuation = r.string()?;
+                }
+                "limit" => {
+                    if seen & 2 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 2;
+                    field_limit = r.integer(i64::MIN, i64::MAX)?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 3 != 3 {
+        return r.refuse("missing_field");
+    }
+    let n = field_continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(OAStorageOperatorListArguments {
+        continuation: field_continuation,
+        limit: field_limit,
+    })
+}
+
+fn decode_oa_storage_operator_list_store_arguments(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorListStoreArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_store: ::std::string::String = ::std::default::Default::default();
+    let mut field_continuation: ::std::string::String = ::std::default::Default::default();
+    let mut field_limit: i64 = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "store" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_store = r.string()?;
+                }
+                "continuation" => {
+                    if seen & 2 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 2;
+                    field_continuation = r.string()?;
+                }
+                "limit" => {
+                    if seen & 4 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 4;
+                    field_limit = r.integer(i64::MIN, i64::MAX)?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 7 != 7 {
+        return r.refuse("missing_field");
+    }
+    let n = field_store.len();
+    if !(1..=256).contains(&n) { return r.refuse("bad_value"); }
+    let n = field_continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(OAStorageOperatorListStoreArguments {
+        store: field_store,
+        continuation: field_continuation,
+        limit: field_limit,
+    })
+}
+
+fn decode_oa_storage_operator_holders_arguments(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorHoldersArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_target: ::std::string::String = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "target" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_target = r.string()?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let n = field_target.len();
+    if !(1..=1024).contains(&n) { return r.refuse("bad_value"); }
+    Ok(OAStorageOperatorHoldersArguments {
+        target: field_target,
+    })
+}
+
+fn decode_oa_storage_operator_unheld_arguments(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorUnheldArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_continuation: ::std::string::String = ::std::default::Default::default();
+    let mut field_limit: i64 = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "continuation" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_continuation = r.string()?;
+                }
+                "limit" => {
+                    if seen & 2 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 2;
+                    field_limit = r.integer(i64::MIN, i64::MAX)?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 3 != 3 {
+        return r.refuse("missing_field");
+    }
+    let n = field_continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(OAStorageOperatorUnheldArguments {
+        continuation: field_continuation,
+        limit: field_limit,
+    })
+}
+
+fn decode_oa_storage_operator_find_arguments(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorFindArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_digest: ::std::string::String = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "digest" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_digest = r.string()?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let n = field_digest.len();
+    if n > 135 { return r.refuse("bad_value"); }
+    Ok(OAStorageOperatorFindArguments {
+        digest: field_digest,
+    })
+}
+
 fn decode_oa_content_remover_remove_arguments(r: &mut Reader) -> ::std::result::Result<OAContentRemoverRemoveArguments, Refusal> {
     if r.at() != b'{' {
         return r.refuse("wrong_type");
@@ -10092,6 +10833,73 @@ fn decode_oa_inventory_source_verify_arguments(r: &mut Reader) -> ::std::result:
         return r.refuse("missing_field");
     }
     Ok(OAInventorySourceVerifyArguments {
+        target: field_target,
+    })
+}
+
+fn decode_oa_inventory_source_recheck_arguments(r: &mut Reader) -> ::std::result::Result<OAInventorySourceRecheckArguments, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_digest: ::std::string::String = ::std::default::Default::default();
+    let mut field_target: ::std::string::String = ::std::default::Default::default();
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "digest" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_digest = r.string()?;
+                }
+                "target" => {
+                    if seen & 2 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 2;
+                    field_target = r.string()?;
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 3 != 3 {
+        return r.refuse("missing_field");
+    }
+    let n = field_digest.len();
+    if n > 71 { return r.refuse("bad_value"); }
+    let n = field_target.len();
+    if n > 1024 { return r.refuse("bad_value"); }
+    Ok(OAInventorySourceRecheckArguments {
+        digest: field_digest,
         target: field_target,
     })
 }
@@ -11590,6 +12398,348 @@ fn decode_oa_inventory_find_result(r: &mut Reader) -> ::std::result::Result<OAIn
     })
 }
 
+fn decode_oa_inventory_report_damage_result(r: &mut Reader) -> ::std::result::Result<OAInventoryReportDamageResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<DamageReport> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_damage_report(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAInventoryReportDamageResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_storage_operator_list_result(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorListResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<InventoryPage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_inventory_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAStorageOperatorListResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_storage_operator_list_store_result(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorListStoreResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<InventoryPage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_inventory_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAStorageOperatorListStoreResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_storage_operator_holders_result(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorHoldersResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<InventoryPage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_inventory_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAStorageOperatorHoldersResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_storage_operator_unheld_result(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorUnheldResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<InventoryPage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_inventory_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAStorageOperatorUnheldResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_storage_operator_find_result(r: &mut Reader) -> ::std::result::Result<OAStorageOperatorFindResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<InventoryPage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_inventory_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAStorageOperatorFindResult {
+        value: field_value,
+    })
+}
+
 fn decode_oa_content_remover_remove_result(r: &mut Reader) -> ::std::result::Result<OAContentRemoverRemoveResult, Refusal> {
     if r.at() != b'{' {
         return r.refuse("wrong_type");
@@ -11928,6 +13078,63 @@ fn decode_oa_inventory_source_verify_result(r: &mut Reader) -> ::std::result::Re
         return r.refuse("missing_field");
     };
     Ok(OAInventorySourceVerifyResult {
+        value: field_value,
+    })
+}
+
+fn decode_oa_inventory_source_recheck_result(r: &mut Reader) -> ::std::result::Result<OAInventorySourceRecheckResult, Refusal> {
+    if r.at() != b'{' {
+        return r.refuse("wrong_type");
+    }
+    r.enter()?;
+    r.pos += 1;
+    let mut field_value: ::std::option::Option<SourcePage> = None;
+    let mut seen: u32 = 0;
+    r.skip_ws();
+    if r.at() != b'}' {
+        loop {
+            r.skip_ws();
+            if r.at() != b'"' {
+                return r.refuse("malformed");
+            }
+            let key = r.string()?;
+            r.skip_ws();
+            if r.at() != b':' {
+                return r.refuse("malformed");
+            }
+            r.pos += 1;
+            r.skip_ws();
+            match key.as_str() {
+                "value" => {
+                    if seen & 1 != 0 {
+                        return r.refuse("duplicate_field");
+                    }
+                    seen |= 1;
+                    field_value = Some(decode_source_page(r)?);
+                }
+                _ => {
+                    return r.refuse("unknown_field");
+                }
+            }
+            r.skip_ws();
+            if r.at() != b',' {
+                break;
+            }
+            r.pos += 1;
+        }
+    }
+    if r.at() != b'}' {
+        return r.refuse("malformed");
+    }
+    r.pos += 1;
+    r.depth -= 1;
+    if seen & 1 != 1 {
+        return r.refuse("missing_field");
+    }
+    let Some(field_value) = field_value else {
+        return r.refuse("missing_field");
+    };
+    Ok(OAInventorySourceRecheckResult {
         value: field_value,
     })
 }
@@ -12655,6 +13862,24 @@ impl JsonRecord for InventoryPage {
     }
 }
 
+impl JsonRecord for DamageReport {
+    fn to_json(&self) -> ::std::vec::Vec<u8> {
+        let mut out = ::std::vec::Vec::new();
+        enc_damage_report(&mut out, self, 0);
+        out
+    }
+    fn from_json(data: &[u8]) -> ::std::result::Result<Self, Refusal> {
+        let mut r = Reader { buf: data, pos: 0, depth: 0, limit: DEPTH_LIMIT };
+        r.skip_ws();
+        let v = decode_damage_report(&mut r)?;
+        r.skip_ws();
+        if r.pos < r.buf.len() {
+            return r.refuse("trailing_bytes");
+        }
+        Ok(v)
+    }
+}
+
 impl JsonRecord for RemoveResult {
     fn to_json(&self) -> ::std::vec::Vec<u8> {
         let mut out = ::std::vec::Vec::new();
@@ -12902,6 +14127,52 @@ fn service_check_oa_inventory_find_arguments(_v: &OAInventoryFindArguments) -> :
     Ok(())
 }
 
+fn service_check_oa_inventory_report_damage_arguments(v: &OAInventoryReportDamageArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.digest.len();
+    if n > 71 { return r.refuse("bad_value"); }
+    let n = v.target.len();
+    if n > 1024 { return r.refuse("bad_value"); }
+    Ok(())
+}
+
+fn service_check_oa_storage_operator_list_arguments(v: &OAStorageOperatorListArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(())
+}
+
+fn service_check_oa_storage_operator_list_store_arguments(v: &OAStorageOperatorListStoreArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.store.len();
+    if !(1..=256).contains(&n) { return r.refuse("bad_value"); }
+    let n = v.continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(())
+}
+
+fn service_check_oa_storage_operator_holders_arguments(v: &OAStorageOperatorHoldersArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.target.len();
+    if !(1..=1024).contains(&n) { return r.refuse("bad_value"); }
+    Ok(())
+}
+
+fn service_check_oa_storage_operator_unheld_arguments(v: &OAStorageOperatorUnheldArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.continuation.len();
+    if n > 256 { return r.refuse("bad_value"); }
+    Ok(())
+}
+
+fn service_check_oa_storage_operator_find_arguments(v: &OAStorageOperatorFindArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.digest.len();
+    if n > 135 { return r.refuse("bad_value"); }
+    Ok(())
+}
+
 fn service_check_oa_content_remover_remove_arguments(_v: &OAContentRemoverRemoveArguments) -> ::std::result::Result<(), Refusal> {
     Ok(())
 }
@@ -12923,6 +14194,15 @@ fn service_check_oa_inventory_source_observe_arguments(_v: &OAInventorySourceObs
 }
 
 fn service_check_oa_inventory_source_verify_arguments(_v: &OAInventorySourceVerifyArguments) -> ::std::result::Result<(), Refusal> {
+    Ok(())
+}
+
+fn service_check_oa_inventory_source_recheck_arguments(v: &OAInventorySourceRecheckArguments) -> ::std::result::Result<(), Refusal> {
+    let r = Reader { buf: &[], pos: 0, depth: 0, limit: DEPTH_LIMIT };
+    let n = v.digest.len();
+    if n > 71 { return r.refuse("bad_value"); }
+    let n = v.target.len();
+    if n > 1024 { return r.refuse("bad_value"); }
     Ok(())
 }
 
@@ -12971,17 +14251,65 @@ fn service_encode<T>(value: &T, check: fn(&T) -> ::std::result::Result<(), Refus
     Ok(data)
 }
 
-fn service_exchange_timed<T: FrameTransport>(transport: &T, mut request: OAServiceFrame) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
+/// How a generated list helper stops or starts again.
+#[derive(Debug)]
+pub enum ListError<E, P> {
+    /// A gap after items were given: the next step reads the list again from
+    /// its first item. Drop what this reading gave.
+    Restarted,
+    /// A page answered this outcome, which is neither the list's page word nor
+    /// gap, or "stalled": a page whose next cursor is the one just asked for,
+    /// or a gap directly after a restart. The list ends; the page is the
+    /// refusing record.
+    Refused(&'static str, Box<P>),
+    /// The call failed. The list ends.
+    Call(E),
+}
+
+/// identity's ipc_client_max_frame: no client binding sends a larger request in
+/// one frame, and a request in parts never carries timeout_ms.
+const SERVICE_CLIENT_MAX_FRAME: usize = 2097152;
+
+fn service_exchange_timed<T: FrameTransport>(transport: &T, request: OAServiceFrame) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
+    // One encoded request is the frame that is sent; its arguments go once it is.
+    let frame = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
+    drop(request);
+    // The closed, depth-zero envelope writes timeout_ms last, in place of the
+    // closing LF and }. A small request shows those bytes up to the value.
+    let probe = |timeout_ms: ::std::option::Option<i64>| {
+        let request = OAServiceFrame { version: 1, service: "a.b/c@1".into(), method: "M".into(), arguments: b"{}".to_vec(), timeout_ms };
+        service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame)
+    };
+    let plain = probe(None).map_err(CallError::Refusal)?;
+    let timed = probe(Some(0)).map_err(CallError::Refusal)?;
+    let malformed = || CallError::Refusal(Refusal { word: "malformed", offset: frame.len() });
+    let cut = plain.len().checked_sub(2).ok_or_else(malformed)?;
+    if !plain.ends_with(b"\n}") || !frame.ends_with(b"\n}") || !timed.starts_with(&plain[..cut]) || !timed.ends_with(b"\"timeout_ms\": 0\n}") {
+        return Err(malformed());
+    }
+    let (insert, tail) = (&timed[cut..timed.len() - 3], &timed[timed.len() - 2..]);
+    // A transport that reads timeout_ms gets the timed form only for a request
+    // that fits one frame.
+    if frame.len() + insert.len() + 10 > SERVICE_CLIENT_MAX_FRAME {
+        return transport.exchange_frame(&frame).map_err(CallError::Transport);
+    }
+    let mut head = ::std::vec::Vec::with_capacity(frame.len() - 2 + insert.len());
+    head.extend_from_slice(&frame[..frame.len() - 2]);
+    head.extend_from_slice(insert);
+    transport.exchange_frame_timed(&frame, &head, tail).map_err(CallError::Transport)
+}
+
+// A call whose receiver may hold the reply for wait_ms, the wait it declares:
+// a transport with a per-call time limit widens it by wait_ms.
+fn service_exchange_waiting<T: FrameTransport>(transport: &T, mut request: OAServiceFrame, wait_ms: u64) -> ::std::result::Result<::std::vec::Vec<u8>, CallError<T::Error>> {
     let frame = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
     request.timeout_ms = Some(0);
     let timed = service_encode(&request, service_check_oa_service_frame, enc_oa_service_frame, decode_oa_service_frame).map_err(CallError::Refusal)?;
-    // The closed, depth-zero envelope writes timeout_ms last. Anchor the
-    // split after the arguments, which can contain opaque JSON.
     let prefix = timed.strip_suffix(b"\"timeout_ms\": 0\n}").ok_or_else(|| {
         CallError::Refusal(Refusal { word: "malformed", offset: timed.len() })
     })?;
     let value = prefix.len() + b"\"timeout_ms\": ".len();
-    transport.exchange_frame_timed(&frame, &timed[..value], &timed[value + 1..]).map_err(CallError::Transport)
+    transport.exchange_frame_waiting(&frame, &timed[..value], &timed[value + 1..], wait_ms).map_err(CallError::Transport)
 }
 
 /// [ContentReader](https://openabstractions.github.io/reference.html#concept-storage.content-reader-service).
@@ -13347,7 +14675,7 @@ impl<T: FrameTransport> ContentChanges for ContentChangesClient<T> {
         let args = OAContentChangesObserveArguments { cursor, max_changes, wait_ms };
         let arguments = service_encode(&args, service_check_oa_content_changes_observe_arguments, enc_oa_content_changes_observe_arguments, decode_oa_content_changes_observe_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.storage/content-changes@1".into(), method: "Observe".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -13387,6 +14715,147 @@ impl<T: FrameTransport> ContentChanges for ContentChangesClient<T> {
         }
         let result = service_decode(&reply.payload, decode_oa_content_changes_list_result).map_err(CallError::Refusal)?;
         Ok(result.value)
+    }
+}
+
+impl<T: FrameTransport> ContentChangesClient<T> {
+    /// list_pages gives every page of List whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn list_pages(&self, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<ListingPage, ListError<CallError<T::Error>, ListingPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<ListingPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list(_list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
+
+    /// list_items gives the items of every page of List in order, from the first page.
+    /// It holds one page. A gap before any item starts the list again silently.
+    /// A gap after items reports ListRestart, and the next step gives the list again
+    /// from its first item: drop what this reading gave. Another outcome ends the list
+    /// with ListRefusal, and a call's error ends it unchanged. A page whose next cursor
+    /// is the one just asked for, or a gap directly after a restart, ends it with
+    /// ListRefusal "stalled". The client's deadline and cancel apply; the helper adds
+    /// no time and no limit.
+    pub fn list_items(&self, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<ListedObject, ListError<CallError<T::Error>, ListingPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_items: ::std::vec::IntoIter<ListedObject> = ::std::vec::Vec::new().into_iter();
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<ListingPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if let Some(_list_item) = _list_items.next() {
+                _list_held = true;
+                return Some(Ok(_list_item));
+            }
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list(_list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_items = _list_page.objects.into_iter();
+        })
+    }
+
+    /// list_all returns every item of one complete reading of List. A gap discards
+    /// what it read and starts again.
+    pub fn list_all(&self, limit: i64) -> ::std::result::Result<::std::vec::Vec<ListedObject>, ListError<CallError<T::Error>, ListingPage>> {
+        let mut _list_out = ::std::vec::Vec::new();
+        for _list_step in self.list_items(limit) {
+            match _list_step {
+                Ok(_list_item) => _list_out.push(_list_item),
+                Err(ListError::Restarted) => _list_out.clear(),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(_list_out)
     }
 }
 
@@ -13612,6 +15081,20 @@ pub trait Inventory {
     /// hashed or named, and dangling references whose expected_digest equals
     /// it.
     fn find(&self, digest: ::std::string::String) -> ::std::result::Result<InventoryPage, Self::Error>;
+    /// Tells the inventory that bytes this caller read for digest did not hash
+    /// to it. target names one manifest id or one store/locator object carrying
+    /// digest. An empty target means every file carrying digest. The answer is
+    /// a DamageReport and comes at once. The program that keeps each named file
+    /// reads it again in the background and records the digest its bytes have.
+    /// A file is read again at most once until it changes on disk. When the
+    /// bytes differ, Find no longer lists the file under digest, and Observe
+    /// reports the file removed and added again. When the bytes are good, Find
+    /// still lists it and Observe reports nothing. No file is changed or
+    /// removed. To get a good copy, download digest again. The runtime does so
+    /// by itself for a model it downloaded and knows a source for. A caller
+    /// without content.read for digest reads not_found. An earlier inventory@1
+    /// returns unknown_method.
+    fn report_damage(&self, digest: ::std::string::String, target: ::std::string::String) -> ::std::result::Result<DamageReport, Self::Error>;
 }
 
 pub struct InventoryClient<T> {
@@ -13744,6 +15227,497 @@ impl<T: FrameTransport> Inventory for InventoryClient<T> {
         let result = service_decode(&reply.payload, decode_oa_inventory_find_result).map_err(CallError::Refusal)?;
         Ok(result.value)
     }
+
+    fn report_damage(&self, digest: ::std::string::String, target: ::std::string::String) -> ::std::result::Result<DamageReport, Self::Error> {
+        let args = OAInventoryReportDamageArguments { digest, target };
+        let arguments = service_encode(&args, service_check_oa_inventory_report_damage_arguments, enc_oa_inventory_report_damage_arguments, decode_oa_inventory_report_damage_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/inventory@1".into(), method: "ReportDamage".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/inventory@1" || reply.method != "ReportDamage" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_inventory_report_damage_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+}
+
+impl<T: FrameTransport> InventoryClient<T> {
+    /// list_pages gives every page of List whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn list_pages(&self, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<InventoryPage, ListError<CallError<T::Error>, InventoryPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<InventoryPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list(_list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
+}
+
+impl<T: FrameTransport> InventoryClient<T> {
+    /// list_store_pages gives every page of ListStore whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn list_store_pages(&self, store: ::std::string::String, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<InventoryPage, ListError<CallError<T::Error>, InventoryPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<InventoryPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list_store(store.clone(), _list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
+}
+
+impl<T: FrameTransport> InventoryClient<T> {
+    /// unheld_pages gives every page of Unheld whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn unheld_pages(&self, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<InventoryPage, ListError<CallError<T::Error>, InventoryPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<InventoryPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.unheld(_list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
+}
+
+/// The person's view of everything this computer's storage inventory composes,
+/// for the operator programs installed with the runtime. Each method answers as
+/// its inventory@1 namesake and filters no record through content.read. It
+/// returns facts about stored content and never its bytes: reading bytes still
+/// needs content.read on the digest. Every other caller is refused forbidden
+/// and asked nothing. A continuation belongs to its caller and to this service.
+/// An earlier runtime serves no abstraction.storage/operator@1: resolution
+/// finds no provider, or its endpoint answers unknown_service.
+pub trait StorageOperator {
+    type Error;
+    /// inventory@1 List for the person's operator programs: every composed
+    /// manifest, stray object and dangling reference, with no record filtered
+    /// by digest. limit 1..256. Gated by abstraction.storage/operator.read on
+    /// resource abstraction.storage/operator@1 before any source is read and
+    /// again before a page returns (STO-I11).
+    fn list(&self, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error>;
+    /// inventory@1 ListStore with no record filtered by digest. Gated as List.
+    fn list_store(&self, store: ::std::string::String, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error>;
+    /// inventory@1 Holders with no record filtered by digest. Gated as List.
+    fn holders(&self, target: ::std::string::String) -> ::std::result::Result<InventoryPage, Self::Error>;
+    /// inventory@1 Unheld with no record filtered by digest. Gated as List.
+    fn unheld(&self, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error>;
+    /// inventory@1 Find with no record filtered by digest. Gated as List.
+    fn find(&self, digest: ::std::string::String) -> ::std::result::Result<InventoryPage, Self::Error>;
+}
+
+pub struct StorageOperatorClient<T> {
+    transport: T,
+}
+
+impl<T> StorageOperatorClient<T> {
+    pub fn new(transport: T) -> Self {
+        Self { transport }
+    }
+
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+}
+
+impl<T: FrameTransport> StorageOperator for StorageOperatorClient<T> {
+    type Error = CallError<T::Error>;
+    fn list(&self, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error> {
+        let args = OAStorageOperatorListArguments { continuation, limit };
+        let arguments = service_encode(&args, service_check_oa_storage_operator_list_arguments, enc_oa_storage_operator_list_arguments, decode_oa_storage_operator_list_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/operator@1".into(), method: "List".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/operator@1" || reply.method != "List" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_storage_operator_list_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+
+    fn list_store(&self, store: ::std::string::String, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error> {
+        let args = OAStorageOperatorListStoreArguments { store, continuation, limit };
+        let arguments = service_encode(&args, service_check_oa_storage_operator_list_store_arguments, enc_oa_storage_operator_list_store_arguments, decode_oa_storage_operator_list_store_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/operator@1".into(), method: "ListStore".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/operator@1" || reply.method != "ListStore" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_storage_operator_list_store_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+
+    fn holders(&self, target: ::std::string::String) -> ::std::result::Result<InventoryPage, Self::Error> {
+        let args = OAStorageOperatorHoldersArguments { target };
+        let arguments = service_encode(&args, service_check_oa_storage_operator_holders_arguments, enc_oa_storage_operator_holders_arguments, decode_oa_storage_operator_holders_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/operator@1".into(), method: "Holders".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/operator@1" || reply.method != "Holders" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_storage_operator_holders_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+
+    fn unheld(&self, continuation: ::std::string::String, limit: i64) -> ::std::result::Result<InventoryPage, Self::Error> {
+        let args = OAStorageOperatorUnheldArguments { continuation, limit };
+        let arguments = service_encode(&args, service_check_oa_storage_operator_unheld_arguments, enc_oa_storage_operator_unheld_arguments, decode_oa_storage_operator_unheld_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/operator@1".into(), method: "Unheld".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/operator@1" || reply.method != "Unheld" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_storage_operator_unheld_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+
+    fn find(&self, digest: ::std::string::String) -> ::std::result::Result<InventoryPage, Self::Error> {
+        let args = OAStorageOperatorFindArguments { digest };
+        let arguments = service_encode(&args, service_check_oa_storage_operator_find_arguments, enc_oa_storage_operator_find_arguments, decode_oa_storage_operator_find_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/operator@1".into(), method: "Find".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/operator@1" || reply.method != "Find" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_storage_operator_find_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+}
+
+impl<T: FrameTransport> StorageOperatorClient<T> {
+    /// list_pages gives every page of List whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn list_pages(&self, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<InventoryPage, ListError<CallError<T::Error>, InventoryPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<InventoryPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list(_list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
+}
+
+impl<T: FrameTransport> StorageOperatorClient<T> {
+    /// list_store_pages gives every page of ListStore whole, in order, from the first page.
+    /// A gap before any page starts the list again silently. A gap after pages reports
+    /// ListRestart, and the next step gives the list again from its first page: drop
+    /// what this reading gave. Another outcome ends the list with ListRefusal, and a
+    /// call's error ends it unchanged. A page whose next cursor is the one just asked
+    /// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+    /// The client's deadline and cancel apply; the helper adds no time and no limit.
+    pub fn list_store_pages(&self, store: ::std::string::String, limit: i64) -> impl ::std::iter::Iterator<Item = ::std::result::Result<InventoryPage, ListError<CallError<T::Error>, InventoryPage>>> + '_ {
+        let mut _list_cursor = ::std::string::String::new();
+        let mut _list_held = false;
+        let mut _list_last = false;
+        let mut _list_done = false;
+        let mut _list_restarted = false;
+        let mut _list_stalled: ::std::option::Option<InventoryPage> = None;
+        ::std::iter::from_fn(move || loop {
+            if _list_done || _list_last {
+                _list_done = true;
+                return None;
+            }
+            if let Some(_list_page) = _list_stalled.take() {
+                _list_done = true;
+                return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+            }
+            let _list_page = match self.list_store(store.clone(), _list_cursor.clone(), limit) {
+                Ok(_list_page) => _list_page,
+                Err(e) => {
+                    _list_done = true;
+                    return Some(Err(ListError::Call(e)));
+                }
+            };
+            match _list_page.outcome.as_str() {
+                "page" => _list_restarted = false,
+                "gap" => {
+                    if _list_restarted {
+                        _list_done = true;
+                        return Some(Err(ListError::Refused("stalled", Box::new(_list_page))));
+                    }
+                    _list_restarted = true;
+                    _list_cursor.clear();
+                    if _list_held {
+                        _list_held = false;
+                        return Some(Err(ListError::Restarted));
+                    }
+                    continue;
+                }
+                outcome => {
+                    _list_done = true;
+                    return Some(Err(ListError::Refused(outcome, Box::new(_list_page))));
+                }
+            }
+            _list_last = _list_page.continuation.is_empty() || _list_page.complete;
+            if !_list_last && _list_page.continuation == _list_cursor {
+                _list_stalled = Some(_list_page.clone());
+            }
+            _list_cursor = _list_page.continuation.clone();
+            _list_held = true;
+            return Some(Ok(_list_page));
+        })
+    }
 }
 
 pub trait ContentRemover {
@@ -13848,6 +15822,18 @@ pub trait InventorySource {
     /// Re-read one target's holders and dangling references now, through their
     /// bases.
     fn verify(&self, target: ::std::string::String) -> ::std::result::Result<SourcePage, Self::Error>;
+    /// A reader reported that bytes it read for digest did not hash to it. The
+    /// source answers page with empty lists at once. That answer means the
+    /// report was received; it says nothing about the bytes. In the background
+    /// the source reads each file of target carrying digest again, or every
+    /// file carrying digest when target is empty. A file is read again at most
+    /// once until it changes on disk. The source records the digest the bytes
+    /// have and marks the record as read again after a report. The verdict
+    /// comes through Observe. A file whose bytes differ appears as removed and
+    /// then added on its target. A file whose bytes are good produces no
+    /// change. Nothing is changed or removed on disk. A source of an earlier
+    /// version answers unknown_method.
+    fn recheck(&self, digest: ::std::string::String, target: ::std::string::String) -> ::std::result::Result<SourcePage, Self::Error>;
     /// Only when capabilities lists remove: remove through the owning program's
     /// own semantics and update its index. Otherwise unsupported.
     fn remove(&self, target: ::std::string::String) -> ::std::result::Result<RemoveResult, Self::Error>;
@@ -13919,7 +15905,7 @@ impl<T: FrameTransport> InventorySource for InventorySourceClient<T> {
         let args = OAInventorySourceObserveArguments { cursor, max_changes, wait_ms };
         let arguments = service_encode(&args, service_check_oa_inventory_source_observe_arguments, enc_oa_inventory_source_observe_arguments, decode_oa_inventory_source_observe_arguments).map_err(CallError::Refusal)?;
         let request = OAServiceFrame { version: 1, service: "abstraction.storage/inventory-source@1".into(), method: "Observe".into(), arguments, timeout_ms: None };
-        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_exchange_waiting(&self.transport, request, u64::try_from(args.wait_ms).unwrap_or(0))?;
         let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
         if reply.version != 1 {
             return Err(CallError::Dispatch("unknown_version"));
@@ -13958,6 +15944,29 @@ impl<T: FrameTransport> InventorySource for InventorySourceClient<T> {
             return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
         }
         let result = service_decode(&reply.payload, decode_oa_inventory_source_verify_result).map_err(CallError::Refusal)?;
+        Ok(result.value)
+    }
+
+    fn recheck(&self, digest: ::std::string::String, target: ::std::string::String) -> ::std::result::Result<SourcePage, Self::Error> {
+        let args = OAInventorySourceRecheckArguments { digest, target };
+        let arguments = service_encode(&args, service_check_oa_inventory_source_recheck_arguments, enc_oa_inventory_source_recheck_arguments, decode_oa_inventory_source_recheck_arguments).map_err(CallError::Refusal)?;
+        let request = OAServiceFrame { version: 1, service: "abstraction.storage/inventory-source@1".into(), method: "Recheck".into(), arguments, timeout_ms: None };
+        let reply = service_exchange_timed(&self.transport, request)?;
+        let reply = service_decode(&reply, decode_oa_service_reply).map_err(CallError::Refusal)?;
+        if reply.version != 1 {
+            return Err(CallError::Dispatch("unknown_version"));
+        }
+        if reply.service != "abstraction.storage/inventory-source@1" || reply.method != "Recheck" {
+            return Err(CallError::Dispatch("mismatched_response"));
+        }
+        if !reply.ok {
+            let error = service_decode(&reply.payload, decode_oa_service_error).map_err(CallError::Refusal)?;
+            if error.code.is_empty() {
+                return Err(CallError::Dispatch("invalid_error"));
+            }
+            return Err(CallError::Service(ServiceError { code: error.code, message: error.message }));
+        }
+        let result = service_decode(&reply.payload, decode_oa_inventory_source_recheck_result).map_err(CallError::Refusal)?;
         Ok(result.value)
     }
 
@@ -16053,6 +18062,63 @@ pub fn decode_inventory_page_document(data: &[u8]) -> ::std::result::Result<Inve
     Ok(v)
 }
 
+fn named_encode_damage_report(v: &DamageReport, depth: i32) -> ::std::result::Result<::std::vec::Vec<u8>, Refusal> {
+    match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
+        let mut out = ::std::vec::Vec::new();
+        enc_damage_report(&mut out, v, depth);
+        out
+    })) {
+        Ok(out) => Ok(out),
+        Err(p) => match p.downcast::<Refusal>() {
+            Ok(e) => Err(*e),
+            Err(p) => ::std::panic::resume_unwind(p),
+        },
+    }
+}
+
+fn decode_damage_report_at(data: &[u8], depth: i32, limit: i32) -> ::std::result::Result<(DamageReport, usize), Refusal> {
+    let mut r = Reader { buf: data, pos: 0, depth, limit: if limit < DEPTH_LIMIT { limit } else { DEPTH_LIMIT } };
+    if depth < 0 || limit < 1 {
+        return r.refuse("depth_exceeded");
+    }
+    r.skip_ws();
+    let v = decode_damage_report(&mut r)?;
+    Ok((v, r.pos))
+}
+
+fn check_damage_report(v: &DamageReport, depth: i32, limit: i32) -> ::std::result::Result<(), Refusal> {
+    if depth < 0 || limit < 1 {
+        return Err(Refusal { word: "depth_exceeded", offset: 0 });
+    }
+    let out = named_encode_damage_report(v, depth)?;
+    decode_damage_report_at(&out, depth, limit).map(|_| ())
+}
+
+fn encode_damage_report_at(v: &DamageReport, depth: i32) -> ::std::result::Result<::std::vec::Vec<u8>, Refusal> {
+    if !(0..DEPTH_LIMIT).contains(&depth) {
+        return Err(Refusal { word: "depth_exceeded", offset: 0 });
+    }
+    let out = named_encode_damage_report(v, depth)?;
+    decode_damage_report_at(&out, depth, DEPTH_LIMIT)?;
+    Ok(out)
+}
+
+pub fn encode_damage_report_document(v: &DamageReport) -> ::std::result::Result<::std::vec::Vec<u8>, Refusal> {
+    let mut out = encode_damage_report_at(v, 0)?;
+    out.push(b'\n');
+    Ok(out)
+}
+
+pub fn decode_damage_report_document(data: &[u8]) -> ::std::result::Result<DamageReport, Refusal> {
+    let (v, n) = decode_damage_report_at(data, 0, DEPTH_LIMIT)?;
+    let mut r = Reader { buf: data, pos: n, depth: 0, limit: DEPTH_LIMIT };
+    r.skip_ws();
+    if r.pos != data.len() {
+        return r.refuse("trailing_bytes");
+    }
+    Ok(v)
+}
+
 fn named_encode_remove_result(v: &RemoveResult, depth: i32) -> ::std::result::Result<::std::vec::Vec<u8>, Refusal> {
     match ::std::panic::catch_unwind(::std::panic::AssertUnwindSafe(|| {
         let mut out = ::std::vec::Vec::new();
@@ -16895,6 +18961,18 @@ pub mod internal {
 
     pub fn encode_inventory_page_at(v: &super::InventoryPage, depth: i32) -> ::std::result::Result<::std::vec::Vec<u8>, super::Refusal> {
         super::encode_inventory_page_at(v, depth)
+    }
+
+    pub fn decode_damage_report_at(data: &[u8], depth: i32, limit: i32) -> ::std::result::Result<(super::DamageReport, usize), super::Refusal> {
+        super::decode_damage_report_at(data, depth, limit)
+    }
+
+    pub fn check_damage_report(v: &super::DamageReport, depth: i32, limit: i32) -> ::std::result::Result<(), super::Refusal> {
+        super::check_damage_report(v, depth, limit)
+    }
+
+    pub fn encode_damage_report_at(v: &super::DamageReport, depth: i32) -> ::std::result::Result<::std::vec::Vec<u8>, super::Refusal> {
+        super::encode_damage_report_at(v, depth)
     }
 
     pub fn decode_remove_result_at(data: &[u8], depth: i32, limit: i32) -> ::std::result::Result<(super::RemoveResult, usize), super::Refusal> {

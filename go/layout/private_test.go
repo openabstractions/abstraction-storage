@@ -3,7 +3,7 @@ package layout
 import (
 	"context"
 	"errors"
-	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
+	"github.com/openabstractions/abstraction-identity/testisolation/personfolders"
 	"os"
 	"path/filepath"
 	"reflect"

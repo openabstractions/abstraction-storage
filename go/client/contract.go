@@ -16,14 +16,6 @@ func AbortOutcomeValues() []AbortOutcome                 { return api.AbortOutco
 func ParseAbortOutcome(word string) (AbortOutcome, bool) { return api.ParseAbortOutcome(word) }
 
 type AbortResult = api.AbortResult
-type Addressing = api.Addressing
-
-const AddressingContent = api.AddressingContent
-const AddressingName = api.AddressingName
-
-func AddressingValues() []Addressing                 { return api.AddressingValues() }
-func ParseAddressing(word string) (Addressing, bool) { return api.ParseAddressing(word) }
-
 type AppendOutcome = api.AppendOutcome
 
 const AppendOutcomeAccepted = api.AppendOutcomeAccepted
@@ -38,15 +30,6 @@ func AppendOutcomeValues() []AppendOutcome                 { return api.AppendOu
 func ParseAppendOutcome(word string) (AppendOutcome, bool) { return api.ParseAppendOutcome(word) }
 
 type AppendResult = api.AppendResult
-type Attestation = api.Attestation
-
-const AttestationDeclared = api.AttestationDeclared
-const AttestationObserved = api.AttestationObserved
-const AttestationVerified = api.AttestationVerified
-
-func AttestationValues() []Attestation { return api.AttestationValues() }
-
-type Basis = api.Basis
 type BeginOutcome = api.BeginOutcome
 
 const BeginOutcomeStarted = api.BeginOutcomeStarted
@@ -65,38 +48,6 @@ func BeginOutcomeValues() []BeginOutcome                 { return api.BeginOutco
 func ParseBeginOutcome(word string) (BeginOutcome, bool) { return api.ParseBeginOutcome(word) }
 
 type BeginResult = api.BeginResult
-type ChangeKind = api.ChangeKind
-
-const ChangeKindAdded = api.ChangeKindAdded
-const ChangeKindRemoved = api.ChangeKindRemoved
-
-func ChangeKindValues() []ChangeKind                 { return api.ChangeKindValues() }
-func ParseChangeKind(word string) (ChangeKind, bool) { return api.ParseChangeKind(word) }
-
-type ChangePageOutcome = api.ChangePageOutcome
-
-const ChangePageOutcomePage = api.ChangePageOutcomePage
-const ChangePageOutcomeGap = api.ChangePageOutcomeGap
-const ChangePageOutcomeForbidden = api.ChangePageOutcomeForbidden
-const ChangePageOutcomeInvalid = api.ChangePageOutcomeInvalid
-const ChangePageOutcomeUnavailable = api.ChangePageOutcomeUnavailable
-
-func ChangePageOutcomeValues() []ChangePageOutcome { return api.ChangePageOutcomeValues() }
-func ParseChangePageOutcome(word string) (ChangePageOutcome, bool) {
-	return api.ParseChangePageOutcome(word)
-}
-
-type Chunk = api.Chunk
-type CloseOutcome = api.CloseOutcome
-
-const CloseOutcomeClosed = api.CloseOutcomeClosed
-const CloseOutcomeGap = api.CloseOutcomeGap
-const CloseOutcomeForbidden = api.CloseOutcomeForbidden
-
-func CloseOutcomeValues() []CloseOutcome                 { return api.CloseOutcomeValues() }
-func ParseCloseOutcome(word string) (CloseOutcome, bool) { return api.ParseCloseOutcome(word) }
-
-type CloseResult = api.CloseResult
 type CommitOutcome = api.CommitOutcome
 
 const CommitOutcomeCommitted = api.CommitOutcomeCommitted
@@ -110,8 +61,19 @@ func CommitOutcomeValues() []CommitOutcome                 { return api.CommitOu
 func ParseCommitOutcome(word string) (CommitOutcome, bool) { return api.ParseCommitOutcome(word) }
 
 type CommitResult = api.CommitResult
-type Dangling = api.Dangling
-type Entry = api.Entry
+type DamageReportOutcome = api.DamageReportOutcome
+
+const DamageReportOutcomeAccepted = api.DamageReportOutcomeAccepted
+const DamageReportOutcomeNotFound = api.DamageReportOutcomeNotFound
+const DamageReportOutcomeInvalid = api.DamageReportOutcomeInvalid
+const DamageReportOutcomeForbidden = api.DamageReportOutcomeForbidden
+const DamageReportOutcomeUnavailable = api.DamageReportOutcomeUnavailable
+
+func DamageReportOutcomeValues() []DamageReportOutcome { return api.DamageReportOutcomeValues() }
+func ParseDamageReportOutcome(word string) (DamageReportOutcome, bool) {
+	return api.ParseDamageReportOutcome(word)
+}
+
 type Evidence = api.Evidence
 
 const EvidenceHashed = api.EvidenceHashed
@@ -122,43 +84,7 @@ const EvidenceNone = api.EvidenceNone
 func EvidenceValues() []Evidence                 { return api.EvidenceValues() }
 func ParseEvidence(word string) (Evidence, bool) { return api.ParseEvidence(word) }
 
-type Hold = api.Hold
-type Holder = api.Holder
-type InventoryOutcome = api.InventoryOutcome
-
-const InventoryOutcomePage = api.InventoryOutcomePage
-const InventoryOutcomeGap = api.InventoryOutcomeGap
-const InventoryOutcomeForbidden = api.InventoryOutcomeForbidden
-const InventoryOutcomeInvalid = api.InventoryOutcomeInvalid
-const InventoryOutcomeUnavailable = api.InventoryOutcomeUnavailable
-
-func InventoryOutcomeValues() []InventoryOutcome { return api.InventoryOutcomeValues() }
-func ParseInventoryOutcome(word string) (InventoryOutcome, bool) {
-	return api.ParseInventoryOutcome(word)
-}
-
-type Lifetime = api.Lifetime
-
-const LifetimeUntilReleased = api.LifetimeUntilReleased
-const LifetimeLease = api.LifetimeLease
-const LifetimeWhilePresent = api.LifetimeWhilePresent
-
-func LifetimeValues() []Lifetime                 { return api.LifetimeValues() }
-func ParseLifetime(word string) (Lifetime, bool) { return api.ParseLifetime(word) }
-
-type ListingOutcome = api.ListingOutcome
-
-const ListingOutcomePage = api.ListingOutcomePage
-const ListingOutcomeGap = api.ListingOutcomeGap
-const ListingOutcomeForbidden = api.ListingOutcomeForbidden
-const ListingOutcomeInvalid = api.ListingOutcomeInvalid
-const ListingOutcomeUnavailable = api.ListingOutcomeUnavailable
-
-func ListingOutcomeValues() []ListingOutcome                 { return api.ListingOutcomeValues() }
-func ParseListingOutcome(word string) (ListingOutcome, bool) { return api.ParseListingOutcome(word) }
-
-type ListingPage = api.ListingPage
-type Manifest = api.Manifest
+type FrameExchanger = api.FrameExchanger
 type MissingOutcome = api.MissingOutcome
 
 const MissingOutcomeAnswered = api.MissingOutcomeAnswered
@@ -170,43 +96,6 @@ func MissingOutcomeValues() []MissingOutcome                 { return api.Missin
 func ParseMissingOutcome(word string) (MissingOutcome, bool) { return api.ParseMissingOutcome(word) }
 
 type MissingResult = api.MissingResult
-type Name = api.Name
-type Object = api.Object
-type OpenOutcome = api.OpenOutcome
-
-const OpenOutcomeOpened = api.OpenOutcomeOpened
-const OpenOutcomeNotFound = api.OpenOutcomeNotFound
-const OpenOutcomeForbidden = api.OpenOutcomeForbidden
-const OpenOutcomeInvalid = api.OpenOutcomeInvalid
-const OpenOutcomeUnsupported = api.OpenOutcomeUnsupported
-const OpenOutcomeUnavailable = api.OpenOutcomeUnavailable
-const OpenOutcomeExhausted = api.OpenOutcomeExhausted
-
-func OpenOutcomeValues() []OpenOutcome                 { return api.OpenOutcomeValues() }
-func ParseOpenOutcome(word string) (OpenOutcome, bool) { return api.ParseOpenOutcome(word) }
-
-type OpenResult = api.OpenResult
-type Placement = api.Placement
-
-const PlacementLocal = api.PlacementLocal
-const PlacementRemote = api.PlacementRemote
-
-func PlacementValues() []Placement                 { return api.PlacementValues() }
-func ParsePlacement(word string) (Placement, bool) { return api.ParsePlacement(word) }
-
-type ReadOutcome = api.ReadOutcome
-
-const ReadOutcomeData = api.ReadOutcomeData
-const ReadOutcomeGap = api.ReadOutcomeGap
-const ReadOutcomeForbidden = api.ReadOutcomeForbidden
-const ReadOutcomeInvalid = api.ReadOutcomeInvalid
-const ReadOutcomeUnavailable = api.ReadOutcomeUnavailable
-const ReadOutcomeChanged = api.ReadOutcomeChanged
-
-func ReadOutcomeValues() []ReadOutcome                 { return api.ReadOutcomeValues() }
-func ParseReadOutcome(word string) (ReadOutcome, bool) { return api.ParseReadOutcome(word) }
-
-type ReadResult = api.ReadResult
 type ServiceError = api.ServiceError
 type ServiceErrorCode = api.ServiceErrorCode
 
@@ -222,17 +111,8 @@ const ServiceErrorCodeIdentityRequired = api.ServiceErrorCodeIdentityRequired
 
 func ServiceErrorCodeValues() []ServiceErrorCode { return api.ServiceErrorCodeValues() }
 
-type StoreError = api.StoreError
-type StoreErrorKind = api.StoreErrorKind
-
-const StoreErrorKindOther = api.StoreErrorKindOther
-const StoreErrorKindMalformedIndex = api.StoreErrorKindMalformedIndex
-const StoreErrorKindUnreadableIndex = api.StoreErrorKindUnreadableIndex
-const StoreErrorKindUnreadableTree = api.StoreErrorKindUnreadableTree
-const StoreErrorKindUnreadableConfiguration = api.StoreErrorKindUnreadableConfiguration
-
-func StoreErrorKindValues() []StoreErrorKind { return api.StoreErrorKindValues() }
-
+type StorageOperatorClient = api.StorageOperatorClient
+type StorageOperatorTransport = api.StorageOperatorTransport
 type Verification = api.Verification
 
 const VerificationUnverified = api.VerificationUnverified

@@ -903,6 +903,44 @@ inline constexpr bool operator!=(std::string_view name, InventoryOutcome value) 
 
 inline const std::vector<std::string> kInventoryOutcomeNames = {"page", "gap", "forbidden", "invalid", "unavailable"};
 
+enum class DamageReportOutcome : std::int32_t {
+    Accepted = 1,
+    NotFound = 2,
+    Invalid = 3,
+    Forbidden = 4,
+    Unavailable = 5,
+};
+
+// The member's name on the wire; empty for a value that names no member.
+inline constexpr std::string_view wire_name(DamageReportOutcome value) {
+    switch (value) {
+        case DamageReportOutcome::Accepted: return "accepted";
+        case DamageReportOutcome::NotFound: return "not_found";
+        case DamageReportOutcome::Invalid: return "invalid";
+        case DamageReportOutcome::Forbidden: return "forbidden";
+        case DamageReportOutcome::Unavailable: return "unavailable";
+    }
+    return {};
+}
+
+// The member a wire name spells; empty for a name this vocabulary refuses.
+inline std::optional<DamageReportOutcome> parse_damage_report_outcome(std::string_view name) {
+    if (name == "accepted") return DamageReportOutcome::Accepted;
+    if (name == "not_found") return DamageReportOutcome::NotFound;
+    if (name == "invalid") return DamageReportOutcome::Invalid;
+    if (name == "forbidden") return DamageReportOutcome::Forbidden;
+    if (name == "unavailable") return DamageReportOutcome::Unavailable;
+    return std::nullopt;
+}
+
+// A member equals its wire name, so code holding the contract's word compares directly.
+inline constexpr bool operator==(DamageReportOutcome value, std::string_view name) { return wire_name(value) == name; }
+inline constexpr bool operator!=(DamageReportOutcome value, std::string_view name) { return wire_name(value) != name; }
+inline constexpr bool operator==(std::string_view name, DamageReportOutcome value) { return wire_name(value) == name; }
+inline constexpr bool operator!=(std::string_view name, DamageReportOutcome value) { return wire_name(value) != name; }
+
+inline const std::vector<std::string> kDamageReportOutcomeNames = {"accepted", "not_found", "invalid", "forbidden", "unavailable"};
+
 enum class RemoveOutcome : std::int32_t {
     Removed = 1,
     NotFound = 2,
@@ -1675,6 +1713,20 @@ struct InventoryPage {
     std::int64_t audit_retention_ms = 0;
 };
 
+// The answer to ReportDamage. It arrives at once, before any file is read
+// again. accepted: the program that keeps the file took the report and reads
+// the file again in the background. accepted does not confirm damage. Watch
+// Find or Observe for the result. not_found: this caller may not read digest.
+// Nothing happens. invalid: digest is not sha256: followed by 64 hex digits, or
+// target is longer than 1024 bytes. Correct the call and send it again.
+// forbidden: the call carries no caller identity. Call through a connection
+// that names the caller. unavailable: no program that keeps files took the
+// report, or the permission check or inventory is down. Send the report again
+// later. No file is changed or removed for any answer.
+struct DamageReport {
+    DamageReportOutcome outcome{};
+};
+
 // held carries the holders whose declared or verified holds prevented removal;
 // other outcomes carry none.
 struct RemoveResult {
@@ -2065,6 +2117,35 @@ struct OAInventoryFindArguments {
     std::string digest;
 };
 
+struct OAInventoryReportDamageArguments {
+    std::string digest;
+    std::string target;
+};
+
+struct OAStorageOperatorListArguments {
+    std::string continuation;
+    std::int64_t limit = 0;
+};
+
+struct OAStorageOperatorListStoreArguments {
+    std::string store;
+    std::string continuation;
+    std::int64_t limit = 0;
+};
+
+struct OAStorageOperatorHoldersArguments {
+    std::string target;
+};
+
+struct OAStorageOperatorUnheldArguments {
+    std::string continuation;
+    std::int64_t limit = 0;
+};
+
+struct OAStorageOperatorFindArguments {
+    std::string digest;
+};
+
 struct OAContentRemoverRemoveArguments {
     std::string target;
 };
@@ -2087,6 +2168,11 @@ struct OAInventorySourceObserveArguments {
 };
 
 struct OAInventorySourceVerifyArguments {
+    std::string target;
+};
+
+struct OAInventorySourceRecheckArguments {
+    std::string digest;
     std::string target;
 };
 
@@ -2199,6 +2285,30 @@ struct OAInventoryFindResult {
     InventoryPage value;
 };
 
+struct OAInventoryReportDamageResult {
+    DamageReport value;
+};
+
+struct OAStorageOperatorListResult {
+    InventoryPage value;
+};
+
+struct OAStorageOperatorListStoreResult {
+    InventoryPage value;
+};
+
+struct OAStorageOperatorHoldersResult {
+    InventoryPage value;
+};
+
+struct OAStorageOperatorUnheldResult {
+    InventoryPage value;
+};
+
+struct OAStorageOperatorFindResult {
+    InventoryPage value;
+};
+
 struct OAContentRemoverRemoveResult {
     RemoveResult value;
 };
@@ -2220,6 +2330,10 @@ struct OAInventorySourceObserveResult {
 };
 
 struct OAInventorySourceVerifyResult {
+    SourcePage value;
+};
+
+struct OAInventorySourceRecheckResult {
     SourcePage value;
 };
 
@@ -2262,6 +2376,7 @@ inline void enc_publish_result(std::string&, const PublishResult&, int);
 inline void enc_manifest_holders(std::string&, const ManifestHolders&, int);
 inline void enc_object_holders(std::string&, const ObjectHolders&, int);
 inline void enc_inventory_page(std::string&, const InventoryPage&, int);
+inline void enc_damage_report(std::string&, const DamageReport&, int);
 inline void enc_remove_result(std::string&, const RemoveResult&, int);
 inline void enc_application_usage(std::string&, const ApplicationUsage&, int);
 inline void enc_store_usage(std::string&, const StoreUsage&, int);
@@ -2295,12 +2410,19 @@ inline void enc_oa_inventory_list_store_arguments(std::string&, const OAInventor
 inline void enc_oa_inventory_holders_arguments(std::string&, const OAInventoryHoldersArguments&, int);
 inline void enc_oa_inventory_unheld_arguments(std::string&, const OAInventoryUnheldArguments&, int);
 inline void enc_oa_inventory_find_arguments(std::string&, const OAInventoryFindArguments&, int);
+inline void enc_oa_inventory_report_damage_arguments(std::string&, const OAInventoryReportDamageArguments&, int);
+inline void enc_oa_storage_operator_list_arguments(std::string&, const OAStorageOperatorListArguments&, int);
+inline void enc_oa_storage_operator_list_store_arguments(std::string&, const OAStorageOperatorListStoreArguments&, int);
+inline void enc_oa_storage_operator_holders_arguments(std::string&, const OAStorageOperatorHoldersArguments&, int);
+inline void enc_oa_storage_operator_unheld_arguments(std::string&, const OAStorageOperatorUnheldArguments&, int);
+inline void enc_oa_storage_operator_find_arguments(std::string&, const OAStorageOperatorFindArguments&, int);
 inline void enc_oa_content_remover_remove_arguments(std::string&, const OAContentRemoverRemoveArguments&, int);
 inline void enc_oa_content_remover_usage_arguments(std::string&, const OAContentRemoverUsageArguments&, int);
 inline void enc_oa_inventory_source_describe_arguments(std::string&, const OAInventorySourceDescribeArguments&, int);
 inline void enc_oa_inventory_source_snapshot_arguments(std::string&, const OAInventorySourceSnapshotArguments&, int);
 inline void enc_oa_inventory_source_observe_arguments(std::string&, const OAInventorySourceObserveArguments&, int);
 inline void enc_oa_inventory_source_verify_arguments(std::string&, const OAInventorySourceVerifyArguments&, int);
+inline void enc_oa_inventory_source_recheck_arguments(std::string&, const OAInventorySourceRecheckArguments&, int);
 inline void enc_oa_inventory_source_remove_arguments(std::string&, const OAInventorySourceRemoveArguments&, int);
 inline void enc_oa_service_frame(std::string&, const OAServiceFrame&, int);
 inline void enc_oa_service_reply(std::string&, const OAServiceReply&, int);
@@ -2326,12 +2448,19 @@ inline void enc_oa_inventory_list_store_result(std::string&, const OAInventoryLi
 inline void enc_oa_inventory_holders_result(std::string&, const OAInventoryHoldersResult&, int);
 inline void enc_oa_inventory_unheld_result(std::string&, const OAInventoryUnheldResult&, int);
 inline void enc_oa_inventory_find_result(std::string&, const OAInventoryFindResult&, int);
+inline void enc_oa_inventory_report_damage_result(std::string&, const OAInventoryReportDamageResult&, int);
+inline void enc_oa_storage_operator_list_result(std::string&, const OAStorageOperatorListResult&, int);
+inline void enc_oa_storage_operator_list_store_result(std::string&, const OAStorageOperatorListStoreResult&, int);
+inline void enc_oa_storage_operator_holders_result(std::string&, const OAStorageOperatorHoldersResult&, int);
+inline void enc_oa_storage_operator_unheld_result(std::string&, const OAStorageOperatorUnheldResult&, int);
+inline void enc_oa_storage_operator_find_result(std::string&, const OAStorageOperatorFindResult&, int);
 inline void enc_oa_content_remover_remove_result(std::string&, const OAContentRemoverRemoveResult&, int);
 inline void enc_oa_content_remover_usage_result(std::string&, const OAContentRemoverUsageResult&, int);
 inline void enc_oa_inventory_source_describe_result(std::string&, const OAInventorySourceDescribeResult&, int);
 inline void enc_oa_inventory_source_snapshot_result(std::string&, const OAInventorySourceSnapshotResult&, int);
 inline void enc_oa_inventory_source_observe_result(std::string&, const OAInventorySourceObserveResult&, int);
 inline void enc_oa_inventory_source_verify_result(std::string&, const OAInventorySourceVerifyResult&, int);
+inline void enc_oa_inventory_source_recheck_result(std::string&, const OAInventorySourceRecheckResult&, int);
 inline void enc_oa_inventory_source_remove_result(std::string&, const OAInventorySourceRemoveResult&, int);
 
 inline void enc_resource(std::string& out, const Resource& v, int depth) {
@@ -3444,6 +3573,19 @@ inline void enc_inventory_page(std::string& out, const InventoryPage& v, int dep
     out += '}';
 }
 
+inline void enc_damage_report(std::string& out, const DamageReport& v, int depth) {
+    if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "outcome");
+    out += ": ";
+    esc(out, std::string(wire_name(v.outcome)));
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_remove_result(std::string& out, const RemoveResult& v, int depth) {
     if (wire_name(v.outcome).empty()) throw Refusal("bad_enum", 0);
     out += '{';
@@ -4318,6 +4460,116 @@ inline void enc_oa_inventory_find_arguments(std::string& out, const OAInventoryF
     out += '}';
 }
 
+inline void enc_oa_inventory_report_damage_arguments(std::string& out, const OAInventoryReportDamageArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 71ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n > 1024ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out += ": ";
+    esc(out, v.digest);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "target");
+    out += ": ";
+    esc(out, v.target);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_list_arguments(std::string& out, const OAStorageOperatorListArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out += ": ";
+    esc(out, v.continuation);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out += ": ";
+    num(out, v.limit);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_list_store_arguments(std::string& out, const OAStorageOperatorListStoreArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.store.size()); n < 1ULL || n > 256ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "store");
+    out += ": ";
+    esc(out, v.store);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out += ": ";
+    esc(out, v.continuation);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out += ": ";
+    num(out, v.limit);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_holders_arguments(std::string& out, const OAStorageOperatorHoldersArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n < 1ULL || n > 1024ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "target");
+    out += ": ";
+    esc(out, v.target);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_unheld_arguments(std::string& out, const OAStorageOperatorUnheldArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "continuation");
+    out += ": ";
+    esc(out, v.continuation);
+    out += ',';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "limit");
+    out += ": ";
+    num(out, v.limit);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_find_arguments(std::string& out, const OAStorageOperatorFindArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 135ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out += ": ";
+    esc(out, v.digest);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_content_remover_remove_arguments(std::string& out, const OAContentRemoverRemoveArguments& v, int depth) {
     out += '{';
     out += '\n';
@@ -4388,6 +4640,26 @@ inline void enc_oa_inventory_source_observe_arguments(std::string& out, const OA
 
 inline void enc_oa_inventory_source_verify_arguments(std::string& out, const OAInventorySourceVerifyArguments& v, int depth) {
     out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "target");
+    out += ": ";
+    esc(out, v.target);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_inventory_source_recheck_arguments(std::string& out, const OAInventorySourceRecheckArguments& v, int depth) {
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 71ULL) throw Refusal("bad_value",0);
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n > 1024ULL) throw Refusal("bad_value",0);
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "digest");
+    out += ": ";
+    esc(out, v.digest);
+    out += ',';
     out += '\n';
     pad(out, depth + 1);
     esc(out, "target");
@@ -4754,6 +5026,78 @@ inline void enc_oa_inventory_find_result(std::string& out, const OAInventoryFind
     out += '}';
 }
 
+inline void enc_oa_inventory_report_damage_result(std::string& out, const OAInventoryReportDamageResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_damage_report(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_list_result(std::string& out, const OAStorageOperatorListResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_inventory_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_list_store_result(std::string& out, const OAStorageOperatorListStoreResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_inventory_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_holders_result(std::string& out, const OAStorageOperatorHoldersResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_inventory_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_unheld_result(std::string& out, const OAStorageOperatorUnheldResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_inventory_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_storage_operator_find_result(std::string& out, const OAStorageOperatorFindResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_inventory_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
 inline void enc_oa_content_remover_remove_result(std::string& out, const OAContentRemoverRemoveResult& v, int depth) {
     out += '{';
     out += '\n';
@@ -4815,6 +5159,18 @@ inline void enc_oa_inventory_source_observe_result(std::string& out, const OAInv
 }
 
 inline void enc_oa_inventory_source_verify_result(std::string& out, const OAInventorySourceVerifyResult& v, int depth) {
+    out += '{';
+    out += '\n';
+    pad(out, depth + 1);
+    esc(out, "value");
+    out += ": ";
+    enc_source_page(out, v.value, depth + 1);
+    out += '\n';
+    pad(out, depth);
+    out += '}';
+}
+
+inline void enc_oa_inventory_source_recheck_result(std::string& out, const OAInventorySourceRecheckResult& v, int depth) {
     out += '{';
     out += '\n';
     pad(out, depth + 1);
@@ -5326,6 +5682,7 @@ inline PublishResult decode_publish_result(Reader& r);
 inline ManifestHolders decode_manifest_holders(Reader& r);
 inline ObjectHolders decode_object_holders(Reader& r);
 inline InventoryPage decode_inventory_page(Reader& r);
+inline DamageReport decode_damage_report(Reader& r);
 inline RemoveResult decode_remove_result(Reader& r);
 inline ApplicationUsage decode_application_usage(Reader& r);
 inline StoreUsage decode_store_usage(Reader& r);
@@ -5359,12 +5716,19 @@ inline OAInventoryListStoreArguments decode_oa_inventory_list_store_arguments(Re
 inline OAInventoryHoldersArguments decode_oa_inventory_holders_arguments(Reader& r);
 inline OAInventoryUnheldArguments decode_oa_inventory_unheld_arguments(Reader& r);
 inline OAInventoryFindArguments decode_oa_inventory_find_arguments(Reader& r);
+inline OAInventoryReportDamageArguments decode_oa_inventory_report_damage_arguments(Reader& r);
+inline OAStorageOperatorListArguments decode_oa_storage_operator_list_arguments(Reader& r);
+inline OAStorageOperatorListStoreArguments decode_oa_storage_operator_list_store_arguments(Reader& r);
+inline OAStorageOperatorHoldersArguments decode_oa_storage_operator_holders_arguments(Reader& r);
+inline OAStorageOperatorUnheldArguments decode_oa_storage_operator_unheld_arguments(Reader& r);
+inline OAStorageOperatorFindArguments decode_oa_storage_operator_find_arguments(Reader& r);
 inline OAContentRemoverRemoveArguments decode_oa_content_remover_remove_arguments(Reader& r);
 inline OAContentRemoverUsageArguments decode_oa_content_remover_usage_arguments(Reader& r);
 inline OAInventorySourceDescribeArguments decode_oa_inventory_source_describe_arguments(Reader& r);
 inline OAInventorySourceSnapshotArguments decode_oa_inventory_source_snapshot_arguments(Reader& r);
 inline OAInventorySourceObserveArguments decode_oa_inventory_source_observe_arguments(Reader& r);
 inline OAInventorySourceVerifyArguments decode_oa_inventory_source_verify_arguments(Reader& r);
+inline OAInventorySourceRecheckArguments decode_oa_inventory_source_recheck_arguments(Reader& r);
 inline OAInventorySourceRemoveArguments decode_oa_inventory_source_remove_arguments(Reader& r);
 inline OAServiceFrame decode_oa_service_frame(Reader& r);
 inline OAServiceReply decode_oa_service_reply(Reader& r);
@@ -5390,12 +5754,19 @@ inline OAInventoryListStoreResult decode_oa_inventory_list_store_result(Reader& 
 inline OAInventoryHoldersResult decode_oa_inventory_holders_result(Reader& r);
 inline OAInventoryUnheldResult decode_oa_inventory_unheld_result(Reader& r);
 inline OAInventoryFindResult decode_oa_inventory_find_result(Reader& r);
+inline OAInventoryReportDamageResult decode_oa_inventory_report_damage_result(Reader& r);
+inline OAStorageOperatorListResult decode_oa_storage_operator_list_result(Reader& r);
+inline OAStorageOperatorListStoreResult decode_oa_storage_operator_list_store_result(Reader& r);
+inline OAStorageOperatorHoldersResult decode_oa_storage_operator_holders_result(Reader& r);
+inline OAStorageOperatorUnheldResult decode_oa_storage_operator_unheld_result(Reader& r);
+inline OAStorageOperatorFindResult decode_oa_storage_operator_find_result(Reader& r);
 inline OAContentRemoverRemoveResult decode_oa_content_remover_remove_result(Reader& r);
 inline OAContentRemoverUsageResult decode_oa_content_remover_usage_result(Reader& r);
 inline OAInventorySourceDescribeResult decode_oa_inventory_source_describe_result(Reader& r);
 inline OAInventorySourceSnapshotResult decode_oa_inventory_source_snapshot_result(Reader& r);
 inline OAInventorySourceObserveResult decode_oa_inventory_source_observe_result(Reader& r);
 inline OAInventorySourceVerifyResult decode_oa_inventory_source_verify_result(Reader& r);
+inline OAInventorySourceRecheckResult decode_oa_inventory_source_recheck_result(Reader& r);
 inline OAInventorySourceRemoveResult decode_oa_inventory_source_remove_result(Reader& r);
 
 inline Resource decode_resource(Reader& r) {
@@ -7227,6 +7598,47 @@ inline InventoryPage decode_inventory_page(Reader& r) {
     return v;
 }
 
+inline DamageReport decode_damage_report(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    DamageReport v;
+    std::optional<std::string> wire_outcome;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "outcome") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                wire_outcome = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    if (wire_outcome) {
+        const auto parsed = parse_damage_report_outcome(*wire_outcome);
+        if (!parsed) r.refuse("bad_enum");
+        v.outcome = *parsed;
+    }
+    return v;
+}
+
 inline RemoveResult decode_remove_result(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -8771,6 +9183,244 @@ inline OAInventoryFindArguments decode_oa_inventory_find_arguments(Reader& r) {
     return v;
 }
 
+inline OAInventoryReportDamageArguments decode_oa_inventory_report_damage_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAInventoryReportDamageArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "digest") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.digest = r.str();
+            } else if (key == "target") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.target = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 71ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n > 1024ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAStorageOperatorListArguments decode_oa_storage_operator_list_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorListArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "continuation") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.continuation = r.str();
+            } else if (key == "limit") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.limit = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAStorageOperatorListStoreArguments decode_oa_storage_operator_list_store_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorListStoreArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "store") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.store = r.str();
+            } else if (key == "continuation") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.continuation = r.str();
+            } else if (key == "limit") {
+                if (seen & 4u) r.refuse("duplicate_field");
+                seen |= 4u;
+                v.limit = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 7u) != 7u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.store.size()); n < 1ULL || n > 256ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAStorageOperatorHoldersArguments decode_oa_storage_operator_holders_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorHoldersArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "target") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.target = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n < 1ULL || n > 1024ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAStorageOperatorUnheldArguments decode_oa_storage_operator_unheld_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorUnheldArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "continuation") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.continuation = r.str();
+            } else if (key == "limit") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.limit = r.integer(INT64_MIN, INT64_MAX);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.continuation.size()); n > 256ULL) r.refuse("bad_value");
+    return v;
+}
+
+inline OAStorageOperatorFindArguments decode_oa_storage_operator_find_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorFindArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "digest") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.digest = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 135ULL) r.refuse("bad_value");
+    return v;
+}
+
 inline OAContentRemoverRemoveArguments decode_oa_content_remover_remove_arguments(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -8980,6 +9630,47 @@ inline OAInventorySourceVerifyArguments decode_oa_inventory_source_verify_argume
     ++r.pos;
     --r.depth;
     if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAInventorySourceRecheckArguments decode_oa_inventory_source_recheck_arguments(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAInventorySourceRecheckArguments v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "digest") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.digest = r.str();
+            } else if (key == "target") {
+                if (seen & 2u) r.refuse("duplicate_field");
+                seen |= 2u;
+                v.target = r.str();
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 3u) != 3u) r.refuse("missing_field");
+    if (const auto n = static_cast<std::uint64_t>(v.digest.size()); n > 71ULL) r.refuse("bad_value");
+    if (const auto n = static_cast<std::uint64_t>(v.target.size()); n > 1024ULL) r.refuse("bad_value");
     return v;
 }
 
@@ -9894,6 +10585,216 @@ inline OAInventoryFindResult decode_oa_inventory_find_result(Reader& r) {
     return v;
 }
 
+inline OAInventoryReportDamageResult decode_oa_inventory_report_damage_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAInventoryReportDamageResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_damage_report(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAStorageOperatorListResult decode_oa_storage_operator_list_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorListResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_inventory_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAStorageOperatorListStoreResult decode_oa_storage_operator_list_store_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorListStoreResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_inventory_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAStorageOperatorHoldersResult decode_oa_storage_operator_holders_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorHoldersResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_inventory_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAStorageOperatorUnheldResult decode_oa_storage_operator_unheld_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorUnheldResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_inventory_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAStorageOperatorFindResult decode_oa_storage_operator_find_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAStorageOperatorFindResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_inventory_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
 inline OAContentRemoverRemoveResult decode_oa_content_remover_remove_result(Reader& r) {
     if (r.at() != '{') r.refuse("wrong_type");
     r.enter();
@@ -10074,6 +10975,41 @@ inline OAInventorySourceVerifyResult decode_oa_inventory_source_verify_result(Re
     r.enter();
     ++r.pos;
     OAInventorySourceVerifyResult v;
+    std::uint32_t seen = 0;
+    r.skip_ws();
+    if (r.at() != '}') {
+        for (;;) {
+            r.skip_ws();
+            if (r.at() != '"') r.refuse("malformed");
+            const std::string key = r.str();
+            r.skip_ws();
+            if (r.at() != ':') r.refuse("malformed");
+            ++r.pos;
+            r.skip_ws();
+            if (key == "value") {
+                if (seen & 1u) r.refuse("duplicate_field");
+                seen |= 1u;
+                v.value = decode_source_page(r);
+            } else {
+                r.refuse("unknown_field");
+            }
+            r.skip_ws();
+            if (r.at() != ',') break;
+            ++r.pos;
+        }
+    }
+    if (r.at() != '}') r.refuse("malformed");
+    ++r.pos;
+    --r.depth;
+    if ((seen & 1u) != 1u) r.refuse("missing_field");
+    return v;
+}
+
+inline OAInventorySourceRecheckResult decode_oa_inventory_source_recheck_result(Reader& r) {
+    if (r.at() != '{') r.refuse("wrong_type");
+    r.enter();
+    ++r.pos;
+    OAInventorySourceRecheckResult v;
     std::uint32_t seen = 0;
     r.skip_ws();
     if (r.at() != '}') {
@@ -10725,6 +11661,21 @@ template <> inline InventoryPage from_json<InventoryPage>(std::string_view data)
     return v;
 }
 
+inline std::string to_json(const DamageReport& v) {
+    std::string out;
+    detail::enc_damage_report(out, v, 0);
+    return out;
+}
+
+template <> inline DamageReport from_json<DamageReport>(std::string_view data) {
+    detail::Reader r{data};
+    r.skip_ws();
+    DamageReport v = detail::decode_damage_report(r);
+    r.skip_ws();
+    if (r.pos < r.buf.size()) r.refuse("trailing_bytes");
+    return v;
+}
+
 inline std::string to_json(const RemoveResult& v) {
     std::string out;
     detail::enc_remove_result(out, v, 0);
@@ -10931,19 +11882,34 @@ inline std::string service_name(std::string_view frame){return detail::service_p
 struct FrameExchanger{virtual ~FrameExchanger()=default;virtual std::string exchange_frame(std::string_view frame)=0;};
 struct ServiceError:std::runtime_error{std::string code,message;ServiceError(std::string c,std::string m):std::runtime_error(m.empty()?c:m),code(c),message(m){}};
 namespace detail {
+// The bytes the encoder writes in place of a request's closing LF and } when
+// it carries timeout_ms, up to the value, and the closing bytes: the
+// depth-zero envelope writes timeout_ms last.
+inline const std::pair<std::string,std::string>& service_timed(){
+ static const std::pair<std::string,std::string> parts=[]{
+  OAServiceFrame v;v.version=1;v.service="a.b/c@1";v.method="M";v.arguments="{}";
+  std::string plain,timed;enc_oa_service_frame(plain,v,0);v.timeout_ms=0;enc_oa_service_frame(timed,v,0);
+  const auto cut=plain.size()-2;
+  if(plain.size()<2||plain.compare(cut,2,"\n}")!=0||timed.compare(0,cut,plain,0,cut)!=0||timed.size()<cut+3||timed.compare(timed.size()-3,3,"0\n}")!=0)throw DispatchError("malformed");
+  return std::pair<std::string,std::string>(timed.substr(cut,timed.size()-3-cut),timed.substr(timed.size()-2));
+ }();
+ return parts;
+}
+// Rebuilds the one encoded request with the remaining milliseconds when the
+// transport writes it to a peer that reads timeout_ms.
 struct ServiceRetime {
- OAServiceFrame& request;
+ std::string_view frame;
  void operator()(std::uint32_t remaining_ms,std::string& rebuilt) const {
-  request.timeout_ms=remaining_ms;
-  rebuilt.clear();
-  enc_oa_service_frame(rebuilt,request,0);
-  service_payload(rebuilt);
+  const auto& [insert,tail]=service_timed();
+  if(frame.size()<tail.size()||frame.substr(frame.size()-tail.size())!=tail)throw DispatchError("malformed");
+  rebuilt.assign(frame.data(),frame.size()-tail.size());
+  rebuilt+=insert;rebuilt+=std::to_string(remaining_ms);rebuilt+=tail;
  }
 };
 template<class Transport,class Access=::abstraction::ipc::detail::GeneratedFrameCall>
-auto exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame& request,int)
- -> decltype(Access::exchange(transport,frame,ServiceRetime{request})) {
- return Access::exchange(transport,frame,ServiceRetime{request});
+auto exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame&,int)
+ -> decltype(Access::exchange(transport,frame,ServiceRetime{frame})) {
+ return Access::exchange(transport,frame,ServiceRetime{frame});
 }
 template<class Transport>
 decltype(auto) exchange_service_frame(Transport& transport,std::string_view frame,OAServiceFrame&,long) {
@@ -11030,6 +11996,45 @@ template<class... Services>std::string describe_endpoint_with_checks(std::string
  }catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 template<class... Services>std::string describe_endpoint(std::string_view frame,const std::string& program,const std::string& version,const Services&... services){return describe_endpoint_with_checks(frame,program,version,std::vector<EndpointProducerCheck>{},services...);}
+
+namespace detail {
+// The transport with its own time limit widened by wait_ms, the time the
+// receiver may hold this call's reply, when it offers with_call_wait as
+// ipc::FrameTransport does; any other transport is used as it is.
+template<class Transport>
+auto with_call_wait(Transport& transport,std::int64_t wait_ms,int)->decltype(transport.with_call_wait(std::uint32_t{})){return transport.with_call_wait(wait_ms<=0?0u:wait_ms>std::int64_t(UINT32_MAX)?UINT32_MAX:std::uint32_t(wait_ms));}
+template<class Transport>
+Transport& with_call_wait(Transport& transport,std::int64_t,long){return transport;}
+}  // namespace detail
+// ListRestart is a list helper's report of a gap after it gave items: the next
+// step reads the list again from its first item. Drop what this reading gave.
+struct ListRestart:std::runtime_error{std::string service,method;ListRestart(std::string s,std::string m):std::runtime_error(s+" "+m+": the list restarts after a gap"),service(std::move(s)),method(std::move(m)){}};
+// ListRefusal ends a list helper when a page answers outcome, which is neither
+// the list's page word nor gap, or "stalled": a page whose next cursor is the
+// one just asked for, or a gap directly after a restart. page is that page
+// record.
+template<class Page>struct ListRefusal:std::runtime_error{std::string service,method,outcome;Page page;ListRefusal(std::string s,std::string m,std::string o,Page p):std::runtime_error(s+" "+m+": list refused: "+o),service(std::move(s)),method(std::move(m)),outcome(std::move(o)),page(std::move(p)){}};
+namespace detail {
+template<class Page,class Item,class Read>class ListItems{
+Read read_;const char* service_;const char* method_;std::vector<std::string> pages_;void(*fill_)(std::vector<Item>&,Page&);std::string Page::*next_;bool Page::*end_;const char* gap_;bool follow_;
+std::string cursor_;bool held_=false,last_=false,done_=false,restarted_=false;std::optional<Page> stalled_;std::vector<Item> buffer_;std::size_t at_=0;
+public:
+// A follower (follow) reads an observation: pages answers whose outcome is in
+// pages from cursor, never ends by itself, keeps a repeated cursor and asks
+// again after a call's error.
+ListItems(Read read,const char* service,const char* method,std::vector<std::string> pages,void(*fill)(std::vector<Item>&,Page&),std::string Page::*next,bool Page::*end,std::string cursor="",const char* gap="gap",bool follow=false):read_(std::move(read)),service_(service),method_(method),pages_(std::move(pages)),fill_(fill),next_(next),end_(end),gap_(gap),follow_(follow),cursor_(std::move(cursor)){}
+// next gives the next item, or nothing at the end of the list. It throws
+// ListRestart, ListRefusal<Page> or the call's own error.
+std::optional<Item> next(){for(;;){if(at_<buffer_.size()){held_=true;return std::move(buffer_[at_++]);}if(done_||last_){done_=true;return std::nullopt;}if(stalled_){done_=true;throw ListRefusal<Page>(service_,method_,"stalled",std::move(*stalled_));}std::optional<Page> page;try{page.emplace(read_(cursor_));}catch(...){done_=!follow_;throw;}std::string word(wire_name(page->outcome));if(gap_&&word==gap_){if(restarted_){done_=true;throw ListRefusal<Page>(service_,method_,"stalled",std::move(*page));}restarted_=true;cursor_.clear();if(held_){held_=false;throw ListRestart(service_,method_);}continue;}bool known=false;for(const auto& w:pages_)known=known||w==word;if(!known){done_=true;throw ListRefusal<Page>(service_,method_,word,std::move(*page));}std::string asked=std::move(cursor_);cursor_=(*page).*next_;restarted_=false;last_=!follow_&&(cursor_.empty()||(end_&&(*page).*end_));if(!follow_&&!last_&&cursor_==asked)stalled_=*page;fill_(buffer_,*page);at_=0;}}
+// close stops the list; the next call ends it.
+void close(){done_=true;}
+struct End{};
+struct Iterator{ListItems* list;std::optional<Item> value;Iterator& operator++(){value=list->next();return *this;}void close(){list->close();value.reset();}const Item& operator*()const{return *value;}bool operator!=(End)const{return value.has_value();}};
+Iterator begin(){Iterator it{this,std::nullopt};++it;return it;}
+End end(){return {};}
+};
+template<class Item,class Items>std::vector<Item> list_all(Items items){std::vector<Item> out;for(;;){try{while(auto item=items.next())out.push_back(std::move(*item));return out;}catch(const ListRestart&){out.clear();}}}
+}  // namespace detail
 struct ContentReader{virtual ~ContentReader()=default;
 virtual OpenResult open(const std::string& digest)=0;
 virtual ReadResult read(const std::string& handle,const std::int64_t& offset,const std::int64_t& max_bytes)=0;
@@ -11039,7 +12044,7 @@ virtual MissingResult missing(const std::vector<std::string>& digests)=0;
 template<class Transport>struct ContentReaderClient:ContentReader{Transport& transport_;explicit ContentReaderClient(Transport&t):transport_(t){}
 OpenResult open(const std::string& digest)override{detail::OAContentReaderOpenArguments args;
 args.digest=digest;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Open";detail::enc_oa_content_reader_open_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Open";detail::enc_oa_content_reader_open_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_reader_open_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="opened")!=result.value.resource.has_value()) throw ServiceError("invalid_result","");
 return result.value;
@@ -11048,7 +12053,7 @@ ReadResult read(const std::string& handle,const std::int64_t& offset,const std::
 args.handle=handle;
 args.offset=offset;
 args.max_bytes=max_bytes;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Read";detail::enc_oa_content_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Read";detail::enc_oa_content_reader_read_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_reader_read_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="data")!=result.value.chunk.has_value()){
 if(result.value.chunk){
@@ -11059,13 +12064,13 @@ return result.value;
 }
 CloseResult close(const std::string& handle)override{detail::OAContentReaderCloseArguments args;
 args.handle=handle;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Close";detail::enc_oa_content_reader_close_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Close";detail::enc_oa_content_reader_close_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_reader_close_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 MissingResult missing(const std::vector<std::string>& digests)override{detail::OAContentReaderMissingArguments args;
 args.digests=digests;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Missing";detail::enc_oa_content_reader_missing_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-reader@1";v.method="Missing";detail::enc_oa_content_reader_missing_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_reader_missing_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11169,7 +12174,7 @@ BeginResult begin(const std::string& request,const std::string& digest,const std
 args.request=request;
 args.digest=digest;
 args.size=size;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Begin";detail::enc_oa_content_writer_begin_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Begin";detail::enc_oa_content_writer_begin_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_writer_begin_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="started")!=result.value.upload.has_value()) throw ServiceError("invalid_result","");
 return result.value;
@@ -11178,25 +12183,25 @@ AppendResult append(const std::string& handle,const std::int64_t& offset,const s
 args.handle=handle;
 args.offset=offset;
 args.data=data;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Append";detail::enc_oa_content_writer_append_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Append";detail::enc_oa_content_writer_append_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_writer_append_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 CommitResult commit(const std::string& handle)override{detail::OAContentWriterCommitArguments args;
 args.handle=handle;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Commit";detail::enc_oa_content_writer_commit_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Commit";detail::enc_oa_content_writer_commit_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_writer_commit_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="committed")!=result.value.stored.has_value()) throw ServiceError("invalid_result","");
 return result.value;
 }
 AbortResult abort(const std::string& handle)override{detail::OAContentWriterAbortArguments args;
 args.handle=handle;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Abort";detail::enc_oa_content_writer_abort_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Abort";detail::enc_oa_content_writer_abort_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_writer_abort_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 WriterUsageResult usage()override{detail::OAContentWriterUsageArguments args;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Usage";detail::enc_oa_content_writer_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-writer@1";v.method="Usage";detail::enc_oa_content_writer_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_writer_usage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="available")!=result.value.usage.has_value()) throw ServiceError("invalid_result","");
 return result.value;
@@ -11315,17 +12320,37 @@ ChangePage observe(const std::string& cursor,const std::int64_t& max_changes,con
 args.cursor=cursor;
 args.max_changes=max_changes;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-changes@1";v.method="Observe";detail::enc_oa_content_changes_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_changes_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-changes@1";v.method="Observe";detail::enc_oa_content_changes_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_changes_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 ListingPage list(const std::string& continuation,const std::int64_t& limit)override{detail::OAContentChangesListArguments args;
 args.continuation=continuation;
 args.limit=limit;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-changes@1";v.method="List";detail::enc_oa_content_changes_list_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-changes@1";v.method="List";detail::enc_oa_content_changes_list_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_changes_list_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
+// list_pages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto list_pages(const std::int64_t& limit){auto list_read=[this,limit](const std::string& list_cursor){return this->list(list_cursor,limit);};return detail::ListItems<ListingPage,ListingPage,decltype(list_read)>(list_read,"abstraction.storage/content-changes@1","List",{"page"},[](std::vector<ListingPage>& out,ListingPage& page){out.clear();out.push_back(std::move(page));},&ListingPage::continuation,&ListingPage::complete);}
+// list_items gives the items of every page of List in order, from the first page.
+// It holds one page. A gap before any item starts the list again silently.
+// A gap after items reports ListRestart, and the next step gives the list again
+// from its first item: drop what this reading gave. Another outcome ends the list
+// with ListRefusal, and a call's error ends it unchanged. A page whose next cursor
+// is the one just asked for, or a gap directly after a restart, ends it with
+// ListRefusal "stalled". The client's deadline and cancel apply; the helper adds
+// no time and no limit.
+auto list_items(const std::int64_t& limit){auto list_read=[this,limit](const std::string& list_cursor){return this->list(list_cursor,limit);};return detail::ListItems<ListingPage,ListedObject,decltype(list_read)>(list_read,"abstraction.storage/content-changes@1","List",{"page"},[](std::vector<ListedObject>& out,ListingPage& page){out=std::move(page.objects);},&ListingPage::continuation,&ListingPage::complete);}
+// list_all returns every item of one complete reading of List. A gap discards
+// what it read and starts again.
+std::vector<ListedObject> list_all(const std::int64_t& limit){return detail::list_all<ListedObject>(list_items(limit));}
 };
 struct ContentChangesService{inline static constexpr std::string_view kWireName="abstraction.storage/content-changes@1";inline static constexpr std::string_view kCapability="abstraction.storage";template<class Transport>using Client=ContentChangesClient<Transport>;};
 struct ContentChangesDispatcher:FrameWriter,FrameExchanger{ContentChanges&handler;explicit ContentChangesDispatcher(ContentChanges&h):handler(h){}
@@ -11394,20 +12419,20 @@ args.target=target;
 args.purpose=purpose;
 args.lifetime=lifetime;
 args.lease_ms=lease_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Hold";detail::enc_oa_holds_hold_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Hold";detail::enc_oa_holds_hold_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_holds_hold_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 ReleaseResult release(const std::string& hold)override{detail::OAHoldsReleaseArguments args;
 args.hold=hold;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Release";detail::enc_oa_holds_release_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Release";detail::enc_oa_holds_release_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_holds_release_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 RenewResult renew(const std::string& hold,const std::int64_t& lease_ms)override{detail::OAHoldsRenewArguments args;
 args.hold=hold;
 args.lease_ms=lease_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Renew";detail::enc_oa_holds_renew_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/holds@1";v.method="Renew";detail::enc_oa_holds_renew_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_holds_renew_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11489,14 +12514,14 @@ virtual PublishResult publish(const std::string& request,const Manifest& manifes
 template<class Transport>struct ManifestsClient:Manifests{Transport& transport_;explicit ManifestsClient(Transport&t):transport_(t){}
 DescribeResult describe(const std::string& id)override{detail::OAManifestsDescribeArguments args;
 args.id=id;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/manifests@1";v.method="Describe";detail::enc_oa_manifests_describe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/manifests@1";v.method="Describe";detail::enc_oa_manifests_describe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_manifests_describe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 PublishResult publish(const std::string& request,const Manifest& manifest)override{detail::OAManifestsPublishArguments args;
 args.request=request;
 args.manifest=manifest;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/manifests@1";v.method="Publish";detail::enc_oa_manifests_publish_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/manifests@1";v.method="Publish";detail::enc_oa_manifests_publish_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_manifests_publish_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11562,12 +12587,13 @@ virtual InventoryPage list_store(const std::string& store,const std::string& con
 virtual InventoryPage holders(const std::string& target)=0;
 virtual InventoryPage unheld(const std::string& continuation,const std::int64_t& limit)=0;
 virtual InventoryPage find(const std::string& digest)=0;
+virtual DamageReport report_damage(const std::string& digest,const std::string& target)=0;
 };
 template<class Transport>struct InventoryClient:Inventory{Transport& transport_;explicit InventoryClient(Transport&t):transport_(t){}
 InventoryPage list(const std::string& continuation,const std::int64_t& limit)override{detail::OAInventoryListArguments args;
 args.continuation=continuation;
 args.limit=limit;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="List";detail::enc_oa_inventory_list_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="List";detail::enc_oa_inventory_list_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_list_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11575,29 +12601,60 @@ InventoryPage list_store(const std::string& store,const std::string& continuatio
 args.store=store;
 args.continuation=continuation;
 args.limit=limit;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="ListStore";detail::enc_oa_inventory_list_store_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="ListStore";detail::enc_oa_inventory_list_store_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_list_store_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 InventoryPage holders(const std::string& target)override{detail::OAInventoryHoldersArguments args;
 args.target=target;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Holders";detail::enc_oa_inventory_holders_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Holders";detail::enc_oa_inventory_holders_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_holders_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 InventoryPage unheld(const std::string& continuation,const std::int64_t& limit)override{detail::OAInventoryUnheldArguments args;
 args.continuation=continuation;
 args.limit=limit;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Unheld";detail::enc_oa_inventory_unheld_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Unheld";detail::enc_oa_inventory_unheld_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_unheld_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 InventoryPage find(const std::string& digest)override{detail::OAInventoryFindArguments args;
 args.digest=digest;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Find";detail::enc_oa_inventory_find_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="Find";detail::enc_oa_inventory_find_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_find_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
+DamageReport report_damage(const std::string& digest,const std::string& target)override{detail::OAInventoryReportDamageArguments args;
+args.digest=digest;
+args.target=target;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory@1";v.method="ReportDamage";detail::enc_oa_inventory_report_damage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_report_damage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+// list_pages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto list_pages(const std::int64_t& limit){auto list_read=[this,limit](const std::string& list_cursor){return this->list(list_cursor,limit);};return detail::ListItems<InventoryPage,InventoryPage,decltype(list_read)>(list_read,"abstraction.storage/inventory@1","List",{"page"},[](std::vector<InventoryPage>& out,InventoryPage& page){out.clear();out.push_back(std::move(page));},&InventoryPage::continuation,&InventoryPage::complete);}
+// list_store_pages gives every page of ListStore whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto list_store_pages(const std::string& store,const std::int64_t& limit){auto list_read=[this,store,limit](const std::string& list_cursor){return this->list_store(store,list_cursor,limit);};return detail::ListItems<InventoryPage,InventoryPage,decltype(list_read)>(list_read,"abstraction.storage/inventory@1","ListStore",{"page"},[](std::vector<InventoryPage>& out,InventoryPage& page){out.clear();out.push_back(std::move(page));},&InventoryPage::continuation,&InventoryPage::complete);}
+// unheld_pages gives every page of Unheld whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto unheld_pages(const std::int64_t& limit){auto list_read=[this,limit](const std::string& list_cursor){return this->unheld(list_cursor,limit);};return detail::ListItems<InventoryPage,InventoryPage,decltype(list_read)>(list_read,"abstraction.storage/inventory@1","Unheld",{"page"},[](std::vector<InventoryPage>& out,InventoryPage& page){out.clear();out.push_back(std::move(page));},&InventoryPage::continuation,&InventoryPage::complete);}
 };
 struct InventoryService{inline static constexpr std::string_view kWireName="abstraction.storage/inventory@1";inline static constexpr std::string_view kCapability="abstraction.storage";template<class Transport>using Client=InventoryClient<Transport>;};
 struct InventoryDispatcher:FrameWriter,FrameExchanger{Inventory&handler;explicit InventoryDispatcher(Inventory&h):handler(h){}
@@ -11605,7 +12662,7 @@ struct InventoryDispatcher:FrameWriter,FrameExchanger{Inventory&handler;explicit
 template<class H,class=decltype(static_cast<Inventory&>(*static_cast<H*>(nullptr)))>explicit InventoryDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.storage/inventory@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:0d1840b6fbe9590c506b9d34cc9da25c6833e17d5b63bc8de3005ceb4f2d1f8c";}
+std::string describe_service_definition_hash()const{return "sha256:e923298c1d6c5c47744c2600fdb3cc4f671c61ff420ff667da19d84748195ac5";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.storage/inventory@1")throw DispatchError("unknown_service");
 if(v.method=="List"){
@@ -11617,6 +12674,8 @@ throw DispatchError("wrong_mode");}
 if(v.method=="Unheld"){
 throw DispatchError("wrong_mode");}
 if(v.method=="Find"){
+throw DispatchError("wrong_mode");}
+if(v.method=="ReportDamage"){
 throw DispatchError("wrong_mode");}
 throw DispatchError("unknown_method");}
 std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
@@ -11636,6 +12695,8 @@ if(v.method=="Unheld"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_unheld_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_unheld(args);return detail::service_reply(v,payload);}
 if(v.method=="Find"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_find_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_find(args);return detail::service_reply(v,payload);}
+if(v.method=="ReportDamage"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_report_damage_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_report_damage(args);return detail::service_reply(v,payload);}
 throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
 }
 private:
@@ -11694,6 +12755,176 @@ value.value=result;
 Raw payload;detail::enc_oa_inventory_find_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_inventory_find_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
 }catch(...){throw ServiceError("invalid_result","");}
 }
+Raw invoke_report_damage(const detail::OAInventoryReportDamageArguments&args){
+DamageReport result{};
+try{
+result=handler.report_damage(args.digest,args.target);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAInventoryReportDamageResult value;
+value.value=result;
+Raw payload;detail::enc_oa_inventory_report_damage_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_inventory_report_damage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+private:
+void* ready_self_=nullptr;
+bool(*ready_hook_)(void*,std::string&)=nullptr;
+std::pair<std::vector<std::string>,std::map<std::string,std::string>>(*metadata_hook_)(void*)=nullptr;
+};
+struct StorageOperator{virtual ~StorageOperator()=default;
+virtual InventoryPage list(const std::string& continuation,const std::int64_t& limit)=0;
+virtual InventoryPage list_store(const std::string& store,const std::string& continuation,const std::int64_t& limit)=0;
+virtual InventoryPage holders(const std::string& target)=0;
+virtual InventoryPage unheld(const std::string& continuation,const std::int64_t& limit)=0;
+virtual InventoryPage find(const std::string& digest)=0;
+};
+template<class Transport>struct StorageOperatorClient:StorageOperator{Transport& transport_;explicit StorageOperatorClient(Transport&t):transport_(t){}
+InventoryPage list(const std::string& continuation,const std::int64_t& limit)override{detail::OAStorageOperatorListArguments args;
+args.continuation=continuation;
+args.limit=limit;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/operator@1";v.method="List";detail::enc_oa_storage_operator_list_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_storage_operator_list_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+InventoryPage list_store(const std::string& store,const std::string& continuation,const std::int64_t& limit)override{detail::OAStorageOperatorListStoreArguments args;
+args.store=store;
+args.continuation=continuation;
+args.limit=limit;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/operator@1";v.method="ListStore";detail::enc_oa_storage_operator_list_store_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_storage_operator_list_store_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+InventoryPage holders(const std::string& target)override{detail::OAStorageOperatorHoldersArguments args;
+args.target=target;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/operator@1";v.method="Holders";detail::enc_oa_storage_operator_holders_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_storage_operator_holders_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+InventoryPage unheld(const std::string& continuation,const std::int64_t& limit)override{detail::OAStorageOperatorUnheldArguments args;
+args.continuation=continuation;
+args.limit=limit;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/operator@1";v.method="Unheld";detail::enc_oa_storage_operator_unheld_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_storage_operator_unheld_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+InventoryPage find(const std::string& digest)override{detail::OAStorageOperatorFindArguments args;
+args.digest=digest;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/operator@1";v.method="Find";detail::enc_oa_storage_operator_find_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_storage_operator_find_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+// list_pages gives every page of List whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto list_pages(const std::int64_t& limit){auto list_read=[this,limit](const std::string& list_cursor){return this->list(list_cursor,limit);};return detail::ListItems<InventoryPage,InventoryPage,decltype(list_read)>(list_read,"abstraction.storage/operator@1","List",{"page"},[](std::vector<InventoryPage>& out,InventoryPage& page){out.clear();out.push_back(std::move(page));},&InventoryPage::continuation,&InventoryPage::complete);}
+// list_store_pages gives every page of ListStore whole, in order, from the first page.
+// A gap before any page starts the list again silently. A gap after pages reports
+// ListRestart, and the next step gives the list again from its first page: drop
+// what this reading gave. Another outcome ends the list with ListRefusal, and a
+// call's error ends it unchanged. A page whose next cursor is the one just asked
+// for, or a gap directly after a restart, ends it with ListRefusal "stalled".
+// The client's deadline and cancel apply; the helper adds no time and no limit.
+auto list_store_pages(const std::string& store,const std::int64_t& limit){auto list_read=[this,store,limit](const std::string& list_cursor){return this->list_store(store,list_cursor,limit);};return detail::ListItems<InventoryPage,InventoryPage,decltype(list_read)>(list_read,"abstraction.storage/operator@1","ListStore",{"page"},[](std::vector<InventoryPage>& out,InventoryPage& page){out.clear();out.push_back(std::move(page));},&InventoryPage::continuation,&InventoryPage::complete);}
+};
+struct StorageOperatorService{inline static constexpr std::string_view kWireName="abstraction.storage/operator@1";inline static constexpr std::string_view kCapability="abstraction.storage";template<class Transport>using Client=StorageOperatorClient<Transport>;};
+struct StorageOperatorDispatcher:FrameWriter,FrameExchanger{StorageOperator&handler;explicit StorageOperatorDispatcher(StorageOperator&h):handler(h){}
+// A handler whose own type has ready(), returning a pair of bool and std::string, reports its readiness through describe_service.
+template<class H,class=decltype(static_cast<StorageOperator&>(*static_cast<H*>(nullptr)))>explicit StorageOperatorDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
+// This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
+DescribedService describe_service()const{DescribedService s{"abstraction.storage/operator@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
+std::string describe_service_definition_hash()const{return "sha256:a97b30a88492fad218f2426563c8b385563aa8f2968051ea9d808d47ee25defb";}
+std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
+void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.storage/operator@1")throw DispatchError("unknown_service");
+if(v.method=="List"){
+throw DispatchError("wrong_mode");}
+if(v.method=="ListStore"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Holders"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Unheld"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Find"){
+throw DispatchError("wrong_mode");}
+throw DispatchError("unknown_method");}
+std::string exchange_frame(std::string_view frame)override{return exchange_frame(frame,nullptr);}
+// Answers frame. closed, a flag the receiver sets when the caller's connection
+// closes, and the frame's timeout_ms make the CallContext the handler reads
+// through call_context().
+std::string exchange_frame(std::string_view frame,const std::atomic<bool>* closed){auto v=detail::service_payload(frame);if(v.service==kEndpointContract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service==kEndpointV2Contract)return describe_endpoint(frame,std::string(),std::string(),*this);if(v.service!="abstraction.storage/operator@1"){ServiceError e("unknown_service","");return detail::service_reply(v,"",&e);}
+const CallContext call=detail::call_context_of(v,closed);detail::CallScope scope(&call);
+try{
+if(v.method=="List"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_storage_operator_list_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_list(args);return detail::service_reply(v,payload);}
+if(v.method=="ListStore"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_storage_operator_list_store_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_list_store(args);return detail::service_reply(v,payload);}
+if(v.method=="Holders"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_storage_operator_holders_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_holders(args);return detail::service_reply(v,payload);}
+if(v.method=="Unheld"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_storage_operator_unheld_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_unheld(args);return detail::service_reply(v,payload);}
+if(v.method=="Find"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_storage_operator_find_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_find(args);return detail::service_reply(v,payload);}
+throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
+}
+private:
+Raw invoke_list(const detail::OAStorageOperatorListArguments&args){
+InventoryPage result{};
+try{
+result=handler.list(args.continuation,args.limit);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAStorageOperatorListResult value;
+value.value=result;
+Raw payload;detail::enc_oa_storage_operator_list_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_storage_operator_list_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_list_store(const detail::OAStorageOperatorListStoreArguments&args){
+InventoryPage result{};
+try{
+result=handler.list_store(args.store,args.continuation,args.limit);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAStorageOperatorListStoreResult value;
+value.value=result;
+Raw payload;detail::enc_oa_storage_operator_list_store_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_storage_operator_list_store_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_holders(const detail::OAStorageOperatorHoldersArguments&args){
+InventoryPage result{};
+try{
+result=handler.holders(args.target);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAStorageOperatorHoldersResult value;
+value.value=result;
+Raw payload;detail::enc_oa_storage_operator_holders_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_storage_operator_holders_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_unheld(const detail::OAStorageOperatorUnheldArguments&args){
+InventoryPage result{};
+try{
+result=handler.unheld(args.continuation,args.limit);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAStorageOperatorUnheldResult value;
+value.value=result;
+Raw payload;detail::enc_oa_storage_operator_unheld_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_storage_operator_unheld_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_find(const detail::OAStorageOperatorFindArguments&args){
+InventoryPage result{};
+try{
+result=handler.find(args.digest);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAStorageOperatorFindResult value;
+value.value=result;
+Raw payload;detail::enc_oa_storage_operator_find_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_storage_operator_find_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
 private:
 void* ready_self_=nullptr;
 bool(*ready_hook_)(void*,std::string&)=nullptr;
@@ -11706,12 +12937,12 @@ virtual StoreUsageResult usage()=0;
 template<class Transport>struct ContentRemoverClient:ContentRemover{Transport& transport_;explicit ContentRemoverClient(Transport&t):transport_(t){}
 RemoveResult remove(const std::string& target)override{detail::OAContentRemoverRemoveArguments args;
 args.target=target;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-remover@1";v.method="Remove";detail::enc_oa_content_remover_remove_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-remover@1";v.method="Remove";detail::enc_oa_content_remover_remove_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_remover_remove_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 StoreUsageResult usage()override{detail::OAContentRemoverUsageArguments args;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-remover@1";v.method="Usage";detail::enc_oa_content_remover_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/content-remover@1";v.method="Usage";detail::enc_oa_content_remover_usage_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_content_remover_usage_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 if ((wire_name(result.value.outcome)=="available")!=result.value.usage.has_value()) throw ServiceError("invalid_result","");
 return result.value;
@@ -11779,18 +13010,19 @@ virtual SourceDescription describe()=0;
 virtual SourcePage snapshot(const std::string& continuation,const std::int64_t& limit)=0;
 virtual SourcePage observe(const std::string& cursor,const std::int64_t& max_changes,const std::int64_t& wait_ms)=0;
 virtual SourcePage verify(const std::string& target)=0;
+virtual SourcePage recheck(const std::string& digest,const std::string& target)=0;
 virtual RemoveResult remove(const std::string& target)=0;
 };
 template<class Transport>struct InventorySourceClient:InventorySource{Transport& transport_;explicit InventorySourceClient(Transport&t):transport_(t){}
 SourceDescription describe()override{detail::OAInventorySourceDescribeArguments args;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Describe";detail::enc_oa_inventory_source_describe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Describe";detail::enc_oa_inventory_source_describe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_describe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage snapshot(const std::string& continuation,const std::int64_t& limit)override{detail::OAInventorySourceSnapshotArguments args;
 args.continuation=continuation;
 args.limit=limit;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Snapshot";detail::enc_oa_inventory_source_snapshot_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Snapshot";detail::enc_oa_inventory_source_snapshot_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_snapshot_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11798,19 +13030,26 @@ SourcePage observe(const std::string& cursor,const std::int64_t& max_changes,con
 args.cursor=cursor;
 args.max_changes=max_changes;
 args.wait_ms=wait_ms;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Observe";detail::enc_oa_inventory_source_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
-auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Observe";detail::enc_oa_inventory_source_observe_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto&& waiting=detail::with_call_wait(transport_,args.wait_ms,0);auto response=detail::exchange_service_frame(waiting,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_observe_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 SourcePage verify(const std::string& target)override{detail::OAInventorySourceVerifyArguments args;
 args.target=target;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Verify";detail::enc_oa_inventory_source_verify_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Verify";detail::enc_oa_inventory_source_verify_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_verify_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
+return result.value;
+}
+SourcePage recheck(const std::string& digest,const std::string& target)override{detail::OAInventorySourceRecheckArguments args;
+args.digest=digest;
+args.target=target;
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Recheck";detail::enc_oa_inventory_source_recheck_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
+auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_recheck_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
 RemoveResult remove(const std::string& target)override{detail::OAInventorySourceRemoveArguments args;
 args.target=target;
-detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Remove";detail::enc_oa_inventory_source_remove_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);detail::service_payload(frame);
+detail::OAServiceFrame v;v.version=1;v.service="abstraction.storage/inventory-source@1";v.method="Remove";detail::enc_oa_inventory_source_remove_arguments(v.arguments,args,1);std::string frame;detail::enc_oa_service_frame(frame,v,0);Raw().swap(v.arguments);detail::service_payload(frame);
 auto response=detail::exchange_service_frame(transport_,frame,v,0);auto payload=detail::service_response(response,v.service,v.method);detail::Reader r{payload};r.depth=1;r.skip_ws();auto result=detail::decode_oa_inventory_source_remove_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");
 return result.value;
 }
@@ -11821,7 +13060,7 @@ struct InventorySourceDispatcher:FrameWriter,FrameExchanger{InventorySource&hand
 template<class H,class=decltype(static_cast<InventorySource&>(*static_cast<H*>(nullptr)))>explicit InventorySourceDispatcher(H&h):handler(h),ready_self_(&h),ready_hook_(detail::ready_hook<H>(0)),metadata_hook_(detail::metadata_hook<H>(0)){}
 // This dispatcher's service as abstraction.facade/endpoint@1 Describe lists it.
 DescribedService describe_service()const{DescribedService s{"abstraction.storage/inventory-source@1",true,std::string()};if(ready_hook_){s.ready=ready_hook_(ready_self_,s.why);if(s.ready)s.why.clear();}return s;}
-std::string describe_service_definition_hash()const{return "sha256:a915b6a71a540f4a0b7704c99534fb9d7e9494e04f508beda8f77230735aa218";}
+std::string describe_service_definition_hash()const{return "sha256:1ce4cc7bc48984114b29e54e2d3172022b09f66cc7f60620b1fa6829e8db090c";}
 std::pair<std::vector<std::string>,std::map<std::string,std::string>> describe_service_metadata()const{if(metadata_hook_)return metadata_hook_(ready_self_);return {};}
 void write_frame(std::string_view frame)override{auto v=detail::service_payload(frame);if(v.service!="abstraction.storage/inventory-source@1")throw DispatchError("unknown_service");
 if(v.method=="Describe"){
@@ -11831,6 +13070,8 @@ throw DispatchError("wrong_mode");}
 if(v.method=="Observe"){
 throw DispatchError("wrong_mode");}
 if(v.method=="Verify"){
+throw DispatchError("wrong_mode");}
+if(v.method=="Recheck"){
 throw DispatchError("wrong_mode");}
 if(v.method=="Remove"){
 throw DispatchError("wrong_mode");}
@@ -11850,6 +13091,8 @@ if(v.method=="Observe"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_source_observe_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_observe(args);return detail::service_reply(v,payload);}
 if(v.method=="Verify"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_source_verify_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_verify(args);return detail::service_reply(v,payload);}
+if(v.method=="Recheck"){
+detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_source_recheck_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_recheck(args);return detail::service_reply(v,payload);}
 if(v.method=="Remove"){
 detail::Reader r{v.arguments};r.depth=1;r.skip_ws();auto args=detail::decode_oa_inventory_source_remove_arguments(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");auto payload=invoke_remove(args);return detail::service_reply(v,payload);}
 throw ServiceError("unknown_method","");}catch(const ServiceError&e){return detail::service_reply(v,"",&e);}catch(const Refusal&e){ServiceError error(e.word,"");return detail::service_reply(v,"",&error);}
@@ -11898,6 +13141,17 @@ try{
 detail::OAInventorySourceVerifyResult value;
 value.value=result;
 Raw payload;detail::enc_oa_inventory_source_verify_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_inventory_source_verify_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
+}catch(...){throw ServiceError("invalid_result","");}
+}
+Raw invoke_recheck(const detail::OAInventorySourceRecheckArguments&args){
+SourcePage result{};
+try{
+result=handler.recheck(args.digest,args.target);
+}catch(const ServiceError&){throw;}catch(...){throw ServiceError("internal","handler failed");}
+try{
+detail::OAInventorySourceRecheckResult value;
+value.value=result;
+Raw payload;detail::enc_oa_inventory_source_recheck_result(payload,value,1);detail::Reader r{payload};r.depth=1;r.skip_ws();detail::decode_oa_inventory_source_recheck_result(r);r.skip_ws();if(r.pos!=r.buf.size())r.refuse("trailing_bytes");return payload;
 }catch(...){throw ServiceError("invalid_result","");}
 }
 Raw invoke_remove(const detail::OAInventorySourceRemoveArguments&args){
@@ -12168,6 +13422,13 @@ inline std::string encode_inventory_page_at(const InventoryPage& v,int depth){de
 }  // namespace detail
 inline std::string encode_inventory_page(const InventoryPage& v){return detail::encode_inventory_page_at(v,0)+"\n";}
 inline InventoryPage decode_inventory_page(std::string_view in){std::size_t n=0;auto v=detail::decode_inventory_page_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
+
+namespace detail {
+inline DamageReport decode_damage_report_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_damage_report(r);consumed=r.pos;return v;}
+inline std::string encode_damage_report_at(const DamageReport& v,int depth){detail::Reader r{""};if(depth<0||depth>=64)r.refuse("depth_exceeded");std::string out;detail::enc_damage_report(out,v,depth);std::size_t n=0;decode_damage_report_at(out,depth,64,n);return out;}
+}  // namespace detail
+inline std::string encode_damage_report(const DamageReport& v){return detail::encode_damage_report_at(v,0)+"\n";}
+inline DamageReport decode_damage_report(std::string_view in){std::size_t n=0;auto v=detail::decode_damage_report_at(in,0,64,n);detail::Reader r{in};r.pos=n;r.skip_ws();if(r.pos!=in.size())r.refuse("trailing_bytes");return v;}
 
 namespace detail {
 inline RemoveResult decode_remove_result_at(std::string_view in,int depth,int limit,std::size_t& consumed){detail::Reader r{in};if(depth<0||limit<1)r.refuse("depth_exceeded");r.depth=depth;r.limit=limit<64?limit:64;r.skip_ws();auto v=detail::decode_remove_result(r);consumed=r.pos;return v;}

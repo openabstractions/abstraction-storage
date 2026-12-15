@@ -84,7 +84,7 @@ func TestAccountInstallRoot(t *testing.T) {
 		{"linux", Platform{GOOS: "linux", Getenv: home("/home/person")}, "/home/person/.local/lib/openabstractions"},
 		{"linux without a home", Platform{GOOS: "linux", Getenv: home("")}, ""},
 		{"linux with a relative home", Platform{GOOS: "linux", Getenv: home("person")}, ""},
-		{"darwin", Platform{GOOS: "darwin", Getenv: home("/Users/person")}, ""},
+		{"darwin", Platform{GOOS: "darwin", Getenv: home("/Users/person")}, "/Users/person/.local/lib/openabstractions"},
 		{"windows", Platform{GOOS: "windows", Known: func(name string) (string, error) {
 			return `C:\Users\person\AppData\` + map[string]string{"LocalAppData": "Local", "RoamingAppData": "Roaming"}[name], nil
 		}}, `C:\Users\person\AppData\Local\Programs\OpenAbstractions`},

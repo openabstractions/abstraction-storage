@@ -1,0 +1,49 @@
+# Published alias roots of this Go client (contract.go), one per line: alias
+# name, tab, generated import path and type. The generator keeps every alias
+# listed here, with its constants, Values and Parse functions: the names
+# v0.9.0 and later published (idl/gen --go-client-alias-roots). Only a row
+# in idl/compat_removed.tsv removes one.
+AbortOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.AbortOutcome
+AbortResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.AbortResult
+Addressing	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Addressing
+AppendOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.AppendOutcome
+AppendResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.AppendResult
+Attestation	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Attestation
+Basis	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Basis
+BeginOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.BeginOutcome
+BeginResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.BeginResult
+ChangeKind	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ChangeKind
+ChangePageOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ChangePageOutcome
+Chunk	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Chunk
+CloseOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.CloseOutcome
+CloseResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.CloseResult
+CommitOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.CommitOutcome
+CommitResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.CommitResult
+DamageReportOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.DamageReportOutcome
+Dangling	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Dangling
+Entry	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Entry
+Evidence	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Evidence
+FrameExchanger	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.FrameExchanger
+Hold	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Hold
+Holder	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Holder
+InventoryOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.InventoryOutcome
+Lifetime	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Lifetime
+ListingOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ListingOutcome
+ListingPage	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ListingPage
+Manifest	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Manifest
+MissingOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.MissingOutcome
+MissingResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.MissingResult
+Name	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Name
+Object	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Object
+OpenOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.OpenOutcome
+OpenResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.OpenResult
+Placement	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Placement
+ReadOutcome	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ReadOutcome
+ReadResult	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ReadResult
+ServiceError	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ServiceError
+ServiceErrorCode	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.ServiceErrorCode
+StorageOperatorClient	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.StorageOperatorClient
+StorageOperatorTransport	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.StorageOperatorTransport
+StoreError	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.StoreError
+StoreErrorKind	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.StoreErrorKind
+Verification	github.com/openabstractions/abstraction-storage/go/abstraction/storage/content.Verification

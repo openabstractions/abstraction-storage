@@ -62,7 +62,7 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 			return "", err
 		}
 	}
-	opened, err := c.Open(ctx, digest)
+	opened, err := c.open(ctx, digest)
 	if slots != nil {
 		slots.Give()
 	}
@@ -74,7 +74,7 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 	}
 	resource := *opened.Resource
 	//unchecked: releasing a read-only handle; an unreleased one expires after 30 idle seconds (STO-R8)
-	defer c.Close(context.WithoutCancel(ctx), resource)
+	defer c.close(context.WithoutCancel(ctx), resource)
 	if *offset > resource.Size {
 		return "", ErrDigestMismatch
 	}
@@ -108,7 +108,7 @@ func (c *Client) readFrom(ctx context.Context, digest string, offset *int64, out
 				if slots != nil {
 					defer slots.Give()
 				}
-				p.got, p.err = c.Read(read, resource, p.at, MaxAppendBytes)
+				p.got, p.err = c.read(read, resource, p.at, MaxAppendBytes)
 			}()
 			ahead = append(ahead, p)
 			next += MaxAppendBytes

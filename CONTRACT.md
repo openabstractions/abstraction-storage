@@ -575,6 +575,28 @@ finds no server.
   answers `unavailable` as `STO-I8` states. A candidate is a removal
   candidate under its class (`STO-T8`); classification still grants no
   removal, which `STO-W16` decides.
+- **[STO-I11] The operator reads every record.** `abstraction.storage/operator@1` serves `List`, `ListStore`,
+  `Holders`, `Unheld` and `Find`. Each MUST answer as its inventory@1 namesake under STO-I1 to STO-I3 and STO-I5 to
+  STO-I10, and MUST filter no record by digest. Each call MUST decide `abstraction.storage/operator.read` on the
+  resource `abstraction.storage/operator@1`, with no cached permit, before any source is read and again before a
+  page returns. A refusal answers `forbidden`; a rights check that cannot complete answers `unavailable`. The service
+  returns records and never bytes, and `operator.read` implies no `content.read`. The runtime's operator programs
+  hold it by installation, the question presenter excepted. It raises no question, and every other caller is
+  refused. Its profile is `local`. Held by: `go/service/inventory_operator_test.go`
+  (`TestOperatorReadsEveryRecordAndNoBytes`).
+- **[STO-I12] A continuation stays in its service.** A continuation operator@1 returns MUST be bound to its caller
+  and to operator@1. inventory@1 MUST answer `forbidden` to it, and operator@1 MUST answer `forbidden` to a
+  continuation inventory@1 returned. Held by: `go/service/inventory_operator_test.go`
+  (`TestOperatorContinuationStaysInItsService`).
+- **[STO-I13] The owner's hash decides a damage report.** inventory@1 `ReportDamage(digest, target)` MUST answer
+  `not_found` to a caller without `abstraction.storage/content.read` on the digest, and MUST pass the report to
+  each designated source's inventory-source@1 `Recheck`. A source MUST hash each named file in the background from
+  a handle it opens for that hash, at most once per file stamp, and record the digest the bytes have with a
+  rechecked mark. A file whose bytes hash to the reported digest keeps its record and listing. A file whose bytes
+  differ is listed under the digest they have, and `Find` of the reported digest stops naming it. A report MUST
+  NOT change or remove any file. A source without `Recheck` answers `unknown_method`; the runtime then answers
+  `unavailable` and writes one log line. Its profile is `local`. Held by: `serve/report_damage_windows_test.go`
+  (`TestReportedDamageNeverForgetsAGoodFile`).
 
 Cross-account content grants, public release pins and remote transports
 remain separate obligations. Current macOS source supplies Program proof
@@ -1579,6 +1601,14 @@ document and `lend.thrift` keeps `lend@1` as written.
   flag and no loan is in force, no borrow is reserved and no borrow waits
   for its fill. Otherwise the holding is kept as it would be without the
   flag.
+- **[STO-L13] One stored object by its digest.** Model residency also lends
+  one stored object named by its sha256 digest. When the caller may not
+  borrow `model:<digest>`, residency takes the stored manifests that list an
+  entry of that digest and that the caller may borrow, without raising a
+  question, preferring one it holds in memory, and lends that entry as the
+  one part, from that manifest's holding. The loan's `object` is the digest
+  Lend received. When no such manifest exists, the answer is the one a
+  manifest id the caller may not borrow gets.
 
 ## Bounds
 

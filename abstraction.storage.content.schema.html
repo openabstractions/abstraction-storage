@@ -13,7 +13,7 @@
 <h1>Schema</h1>
 <p class="lead">Use this reference to inspect fields, methods, accepted values and failure outcomes. For setup and working examples, start with the <a href="reference.html">API guide</a>.</p>
 <p>Definition: <code>abstraction.storage.content</code></p>
-<nav aria-label="Schema sections" class="meta"><a href="#service-ContentReader">ContentReader</a> · <a href="#service-ContentWriter">ContentWriter</a> · <a href="#service-ContentChanges">ContentChanges</a> · <a href="#service-Holds">Holds</a> · <a href="#service-Manifests">Manifests</a> · <a href="#service-Inventory">Inventory</a> · <a href="#service-ContentRemover">ContentRemover</a> · <a href="#service-InventorySource">InventorySource</a> · <a href="#types">Types</a> · <a href="#structs">Fields</a> · <a href="#enums">Enumerations</a> · <a href="#constants">Constants</a> · <a href="#encoding">Encoding</a> · <a href="#refusals">Refusals</a></nav>
+<nav aria-label="Schema sections" class="meta"><a href="#service-ContentReader">ContentReader</a> · <a href="#service-ContentWriter">ContentWriter</a> · <a href="#service-ContentChanges">ContentChanges</a> · <a href="#service-Holds">Holds</a> · <a href="#service-Manifests">Manifests</a> · <a href="#service-Inventory">Inventory</a> · <a href="#service-StorageOperator">StorageOperator</a> · <a href="#service-ContentRemover">ContentRemover</a> · <a href="#service-InventorySource">InventorySource</a> · <a href="#types">Types</a> · <a href="#structs">Fields</a> · <a href="#enums">Enumerations</a> · <a href="#constants">Constants</a> · <a href="#encoding">Encoding</a> · <a href="#refusals">Refusals</a></nav>
 <h2 id="service-ContentReader">Service <a href="https://openabstractions.github.io/reference.html#concept-storage.content-reader-service"><code>ContentReader</code></a> <span class="tag">[DEF-S1]</span></h2>
 <p><a href="https://openabstractions.github.io/reference.html#concept-storage.content-reader-service">ContentReader</a>. Read-only bounded access through configured native Store+Local adapters. Naming lookup is unverified; unsupported providers refuse. Writes use the separate content-writer profile. Callbacks are trusted provider code required to honor bounded execution/context.</p>
 <p>Wire identity: <code>abstraction.storage/content-reader@1</code></p>
@@ -157,6 +157,41 @@
 <h3><code>Find</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly</p><ul>
 <li>Argument 1: <code>string</code> <code>digest</code> (required, including zero/false/empty)</li>
 </ul>
+<p>Tells the inventory that bytes this caller read for digest did not hash to it. target names one manifest id or one store/locator object carrying digest. An empty target means every file carrying digest. The answer is a DamageReport and comes at once. The program that keeps each named file reads it again in the background and records the digest its bytes have. A file is read again at most once until it changes on disk. When the bytes differ, Find no longer lists the file under digest, and Observe reports the file removed and added again. When the bytes are good, Find still lists it and Observe reports nothing. No file is changed or removed. To get a good copy, download digest again. The runtime does so by itself for a model it downloaded and knows a source for. A caller without content.read for digest reads not_found. An earlier inventory@1 returns unknown_method.</p>
+<h3><code>ReportDamage</code></h3><p><code>request-response</code> <code>DamageReport</code> · idempotent</p><ul>
+<li>Argument 1: <code>string</code> <code>digest</code> (required; length ..71 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>string</code> <code>target</code> (required; length ..1024 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
+<h2 id="service-StorageOperator">Service <code>StorageOperator</code> <span class="tag">[DEF-S1]</span></h2>
+<p>The person&#39;s view of everything this computer&#39;s storage inventory composes, for the operator programs installed with the runtime. Each method answers as its inventory@1 namesake and filters no record through content.read. It returns facts about stored content and never its bytes: reading bytes still needs content.read on the digest. Every other caller is refused forbidden and asked nothing. A continuation belongs to its caller and to this service. An earlier runtime serves no abstraction.storage/operator@1: resolution finds no provider, or its endpoint answers unknown_service.</p>
+<p>Wire identity: <code>abstraction.storage/operator@1</code></p>
+<p>Multiple services share this namespace. Generated ServiceName (Go) and service_name (C++/Python) validate the request envelope and version before returning its service identity for routing. Go ServiceMethod returns the service and method routing pair through the same strict decoder, exposing no arguments. The selected generated dispatcher validates the method and typed arguments; these selectors do not authorize callers or establish a handler outcome.</p>
+<p>Frames carry version, service, method and typed arguments. Transport owns framing, associated exchanges, deadlines and connections. Unknown version/service/method and malformed arguments are rejected before invoking a handler. One-way WriteFrame success means local submission, not remote acceptance or persistence.</p>
+<p>Request-response methods use ExchangeFrame. Replies carry version, service, method, ok and payload; success payload contains typed value (or an empty object for void). Error payload contains nonempty code and message, which may be empty. ServiceError preserves unknown codes. Unexpected handler failures become internal without private details; invalid results become invalid_result. Clients validate reply identity and result before exposing it. A malformed frame or transport failure remains a local error; the transport must associate each response with its exchange. C++ dispatchers are pure protocol bindings, not listening servers.</p>
+<p>inventory@1 List for the person&#39;s operator programs: every composed manifest, stray object and dangling reference, with no record filtered by digest. limit 1..256. Gated by abstraction.storage/operator.read on resource abstraction.storage/operator@1 before any source is read and again before a page returns (STO-I11).</p>
+<h3><code>List</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly <span class="tag">[DEF-S3]</span></p><ul>
+<li>Argument 1: <code>string</code> <code>continuation</code> (required; length ..256 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>i64</code> <code>limit</code> (required, including zero/false/empty)</li>
+</ul>
+<p>inventory@1 ListStore with no record filtered by digest. Gated as List.</p>
+<h3><code>ListStore</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly</p><ul>
+<li>Argument 1: <code>string</code> <code>store</code> (required; length 1..256 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>string</code> <code>continuation</code> (required; length ..256 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 3: <code>i64</code> <code>limit</code> (required, including zero/false/empty)</li>
+</ul>
+<p>inventory@1 Holders with no record filtered by digest. Gated as List.</p>
+<h3><code>Holders</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly</p><ul>
+<li>Argument 1: <code>string</code> <code>target</code> (required; length 1..1024 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
+<p>inventory@1 Unheld with no record filtered by digest. Gated as List.</p>
+<h3><code>Unheld</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly</p><ul>
+<li>Argument 1: <code>string</code> <code>continuation</code> (required; length ..256 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>i64</code> <code>limit</code> (required, including zero/false/empty)</li>
+</ul>
+<p>inventory@1 Find with no record filtered by digest. Gated as List.</p>
+<h3><code>Find</code></h3><p><code>request-response</code> <code>InventoryPage</code> · readonly</p><ul>
+<li>Argument 1: <code>string</code> <code>digest</code> (required; length ..135 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
 <h2 id="service-ContentRemover">Service <code>ContentRemover</code> <span class="tag">[DEF-S1]</span></h2>
 <p></p>
 <p>Wire identity: <code>abstraction.storage/content-remover@1</code></p>
@@ -196,6 +231,11 @@
 <h3><code>Verify</code></h3><p><code>request-response</code> <code>SourcePage</code></p><ul>
 <li>Argument 1: <code>string</code> <code>target</code> (required, including zero/false/empty)</li>
 </ul>
+<p>A reader reported that bytes it read for digest did not hash to it. The source answers page with empty lists at once. That answer means the report was received; it says nothing about the bytes. In the background the source reads each file of target carrying digest again, or every file carrying digest when target is empty. A file is read again at most once until it changes on disk. The source records the digest the bytes have and marks the record as read again after a report. The verdict comes through Observe. A file whose bytes differ appears as removed and then added on its target. A file whose bytes are good produces no change. Nothing is changed or removed on disk. A source of an earlier version answers unknown_method.</p>
+<h3><code>Recheck</code></h3><p><code>request-response</code> <code>SourcePage</code> · idempotent</p><ul>
+<li>Argument 1: <code>string</code> <code>digest</code> (required; length ..71 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+<li>Argument 2: <code>string</code> <code>target</code> (required; length ..1024 UTF-8 bytes; refusal <code>bad_value</code>, including zero/false/empty)</li>
+</ul>
 <p>Only when capabilities lists remove: remove through the owning program&#39;s own semantics and update its index. Otherwise unsupported.</p>
 <h3><code>Remove</code></h3><p><code>request-response</code> <code>RemoveResult</code></p><ul>
 <li>Argument 1: <code>string</code> <code>target</code> (required, including zero/false/empty)</li>
@@ -217,7 +257,7 @@
 <div class="wrap"><table>
 <thead><tr><th>kind</th><th>types</th></tr></thead>
 <tbody>
-<tr><td>built in</td><td><code>AbortOutcome</code> <code>Addressing</code> <code>AppendOutcome</code> <code>Attestation</code> <code>BeginOutcome</code> <code>ChangeKind</code> <code>ChangePageOutcome</code> <code>CloseOutcome</code> <code>CommitOutcome</code> <code>DescribeOutcome</code> <code>Evidence</code> <code>HoldOutcome</code> <code>InventoryOutcome</code> <code>Lifetime</code> <code>ListingOutcome</code> <code>MissingOutcome</code> <code>OpenOutcome</code> <code>Placement</code> <code>PublishOutcome</code> <code>ReadOutcome</code> <code>ReleaseOutcome</code> <code>RemoveOutcome</code> <code>RenewOutcome</code> <code>SourceChangeKind</code> <code>SourceDescriptionOutcome</code> <code>SourcePageOutcome</code> <code>StoreErrorKind</code> <code>StoreUsageOutcome</code> <code>Verification</code> <code>WriterUsageOutcome</code> <code>binary</code> <code>bool</code> <code>i64</code> <code>string</code></td></tr>
+<tr><td>built in</td><td><code>AbortOutcome</code> <code>Addressing</code> <code>AppendOutcome</code> <code>Attestation</code> <code>BeginOutcome</code> <code>ChangeKind</code> <code>ChangePageOutcome</code> <code>CloseOutcome</code> <code>CommitOutcome</code> <code>DamageReportOutcome</code> <code>DescribeOutcome</code> <code>Evidence</code> <code>HoldOutcome</code> <code>InventoryOutcome</code> <code>Lifetime</code> <code>ListingOutcome</code> <code>MissingOutcome</code> <code>OpenOutcome</code> <code>Placement</code> <code>PublishOutcome</code> <code>ReadOutcome</code> <code>ReleaseOutcome</code> <code>RemoveOutcome</code> <code>RenewOutcome</code> <code>SourceChangeKind</code> <code>SourceDescriptionOutcome</code> <code>SourcePageOutcome</code> <code>StoreErrorKind</code> <code>StoreUsageOutcome</code> <code>Verification</code> <code>WriterUsageOutcome</code> <code>binary</code> <code>bool</code> <code>i64</code> <code>string</code></td></tr>
 <tr><td>declared below</td><td><code>Basis</code> <code>Chunk</code> <code>Hold</code> <code>Holder</code> <code>Manifest</code> <code>Object</code> <code>Resource</code> <code>Store</code> <code>StoreUsage</code> <code>Stored</code> <code>Upload</code> <code>WriterUsage</code></td></tr>
 <tr><td>container <span class="tag">[DEF-T3]</span></td><td><code>list&lt;string&gt;</code></td></tr>
 <tr><td>repeated record <span class="tag">[DEF-A9]</span></td><td><code>list&lt;ApplicationUsage&gt;</code> <code>list&lt;Change&gt;</code> <code>list&lt;Dangling&gt;</code> <code>list&lt;Entry&gt;</code> <code>list&lt;Hold&gt;</code> <code>list&lt;Holder&gt;</code> <code>list&lt;ListedObject&gt;</code> <code>list&lt;ManifestHolders&gt;</code> <code>list&lt;Name&gt;</code> <code>list&lt;ObjectHolders&gt;</code> <code>list&lt;SourceChange&gt;</code> <code>list&lt;Store&gt;</code> <code>list&lt;StoreError&gt;</code></td></tr>
@@ -585,6 +625,13 @@
 <tr><td>9</td><td><code>grace_ms</code></td><td><code>i64</code></td><td>required</td><td>—</td></tr>
 <tr><td>10</td><td><code>audit_retention_ms</code></td><td><code>i64</code></td><td>required</td><td>—</td></tr>
 </tbody></table></div>
+<h3 id="struct-DamageReport"><code>DamageReport</code></h3>
+<p class="meta">unknown fields <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>field</th><th>type</th><th>presence</th><th>named elsewhere</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>outcome</code></td><td><code>DamageReportOutcome</code></td><td>required</td><td>—</td></tr>
+</tbody></table></div>
 <h3 id="struct-RemoveResult"><code>RemoveResult</code></h3>
 <p class="meta">unknown fields <code>refuse</code></p>
 <div class="wrap"><table>
@@ -928,6 +975,17 @@
 <tr><td>2</td><td><code>gap</code></td><td><code>gap</code></td></tr>
 <tr><td>3</td><td><code>forbidden</code></td><td><code>forbidden</code></td></tr>
 <tr><td>4</td><td><code>invalid</code></td><td><code>invalid</code></td></tr>
+<tr><td>5</td><td><code>unavailable</code></td><td><code>unavailable</code></td></tr>
+</tbody></table></div>
+<h3 id="enum-DamageReportOutcome"><code>DamageReportOutcome</code></h3>
+<p class="meta">a member this reader does not know is <code>refuse</code></p>
+<div class="wrap"><table>
+<thead><tr><th>id</th><th>member</th><th>wire</th></tr></thead>
+<tbody>
+<tr><td>1</td><td><code>accepted</code></td><td><code>accepted</code></td></tr>
+<tr><td>2</td><td><code>not_found</code></td><td><code>not_found</code></td></tr>
+<tr><td>3</td><td><code>invalid</code></td><td><code>invalid</code></td></tr>
+<tr><td>4</td><td><code>forbidden</code></td><td><code>forbidden</code></td></tr>
 <tr><td>5</td><td><code>unavailable</code></td><td><code>unavailable</code></td></tr>
 </tbody></table></div>
 <h3 id="enum-RemoveOutcome"><code>RemoveOutcome</code></h3>

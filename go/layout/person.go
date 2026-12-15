@@ -12,6 +12,20 @@ import (
 // Callers that require profile admission resolve that separately.
 func ProcessHome() (string, error) { return os.UserHomeDir() }
 
+// EnvironmentHome is the home directory a process whose environment getenv
+// reads sees, as os.UserHomeDir reads it: USERPROFILE on Windows and HOME
+// elsewhere. An unset variable gives ProcessHome.
+func EnvironmentHome(goos string, getenv func(string) string) (string, error) {
+	name := "HOME"
+	if goos == "windows" {
+		name = "USERPROFILE"
+	}
+	if v := getenv(name); v != "" {
+		return v, nil
+	}
+	return ProcessHome()
+}
+
 // PersonFolder is one of the person's own folders, a user-content known
 // folder. OA writes into one only at a destination a caller named (STO-L5;
 // download DL-R20, DL-R30); ResolvePerson tells a caller where it is, for

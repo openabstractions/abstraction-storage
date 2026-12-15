@@ -3,6 +3,7 @@ package modelpack
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/openabstractions/abstraction-identity/fileid"
 	"golang.org/x/sys/windows"
@@ -44,15 +45,14 @@ func localVolume(f *os.File, path string) error {
 	if err := fileid.LocalPath(path); err != nil {
 		return err
 	}
-	buf := make([]uint16, windows.MAX_LONG_PATH)
-	n, err := windows.GetFinalPathNameByHandle(windows.Handle(f.Fd()), &buf[0], uint32(len(buf)), 0 /* VOLUME_NAME_DOS */)
+	final, err := fileid.FinalPath(windows.Handle(f.Fd()))
 	if err != nil {
 		return &os.PathError{Op: "final path", Path: path, Err: err}
 	}
-	if int(n) >= len(buf) {
-		return fmt.Errorf("the final path of %s is too long", path)
+	if rest, ok := strings.CutPrefix(final, `UNC\`); ok {
+		final = `\\` + rest
 	}
-	return fileid.LocalPath(windows.UTF16ToString(buf[:n]))
+	return fileid.LocalPath(final)
 }
 
 // freeSpace refuses a volume holding dir with fewer than n bytes free to

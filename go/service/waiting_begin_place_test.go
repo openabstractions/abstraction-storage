@@ -96,7 +96,7 @@ func TestWaitingBeginsHoldNoPlaceInTheService(t *testing.T) {
 	reader := client.NewWithTransport(listen.FrameClient{Endpoint: endpoint})
 	answered := make(chan error, 1)
 	go func() {
-		_, err := reader.Open(ctx, digest(0))
+		_, err := api.NewContentReaderClient(reader.Transport().WithContext(ctx)).Open(digest(0))
 		answered <- err
 	}()
 	select {

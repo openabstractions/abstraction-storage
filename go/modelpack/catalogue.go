@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/openabstractions/abstraction-identity/fileid"
 	"github.com/openabstractions/abstraction-identity/go/privatedir"
@@ -278,7 +279,13 @@ func (c *Catalogue) put(e CatalogueEntry) error {
 	_, err = tmp.Write(data)
 	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = recordfile.Replace(c.o.Context, tmp.Name(), p)
+		// Every write holds the folder lock, and an engine start waits
+		// behind it: a file another program holds ends the write after a
+		// few tries.
+		err = recordfile.ReplaceTries(c.o.Context, catalogueWriteTries, tmp.Name(), p)
+		if err != nil {
+			c.o.Logf("modelpack: the catalogue entry of %s was not written; it is written at the next change: %v", e.Object, err)
+		}
 	}
 	if err != nil {
 		//unchecked: removing a partly written entry of this call; the write error is what the caller is told
@@ -610,6 +617,10 @@ func (c *Catalogue) lock() (func(), error) {
 	}, nil
 }
 
+// catalogueWriteTries bounds a catalogue write that meets a file another
+// program holds: about a second in all.
+var catalogueWriteTries = recordfile.Tries{Max: 8, Spin: 1, Pause: 125 * time.Millisecond}
+
 // catalogueLock is the file whose lock serialises the folder's writers.
 const catalogueLock = ".lock"
 
@@ -746,6 +757,7 @@ func (c *Catalogue) settle(e CatalogueEntry, quiet bool) ([]string, SettlementOb
 		}
 		// Each name is removed only while the file holds exactly the names
 		// still to remove: a name nobody recorded keeps the file.
+		c.dropLinkchecks(live)
 		left := len(live)
 		for _, r := range live {
 			if err := fileid.LocalPath(r.Path); err != nil {
@@ -1265,14 +1277,9 @@ func volumeOf(identity string) string {
 // linksBeside reports that a link to fresh can be made beside name: one is
 // made under name's folder and removed again.
 func linksBeside(fresh Representation, name string) bool {
-	probe := name + ".oa-linkcheck"
-	if st, err := os.Lstat(probe); err == nil {
-		if same, err := fileid.SameFile(probe, fresh.Path); err != nil || !same || !st.Mode().IsRegular() {
-			return false
-		}
-		if err := layout.Unlink(probe); err != nil {
-			return false
-		}
+	probe := name + linkcheckSuffix
+	if _, err := os.Lstat(probe); err == nil && !dropLinkcheck(fresh.Path, probe, log.Printf) {
+		return false
 	}
 	if err := linkName(fresh.Path, probe); err != nil {
 		return false
@@ -1280,6 +1287,46 @@ func linksBeside(fresh Representation, name string) bool {
 	//unchecked: the probe is a second name of the proven copy; a later call removes it
 	layout.Unlink(probe)
 	return true
+}
+
+// linkcheckSuffix ends the probe name linksBeside makes beside a name.
+const linkcheckSuffix = ".oa-linkcheck"
+
+// dropLinkcheck removes probe, a name linksBeside made, while it leads to
+// the same file as good; the removal goes through a handle of good, so a
+// file put under probe meanwhile stays. It reports that probe is gone. A
+// probe that leads to another file stays and is reported.
+func dropLinkcheck(good, probe string, logf func(string, ...any)) bool {
+	st, err := os.Lstat(probe)
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	if err != nil || !st.Mode().IsRegular() {
+		logf("modelpack: the probe name %s stays: it is no regular file (%v)", probe, err)
+		return false
+	}
+	held, err := openGuard(good)
+	if err != nil {
+		logf("modelpack: the probe name %s stays: %s cannot be held: %v", probe, good, err)
+		return false
+	}
+	defer held.Close()
+	if err := layout.UnlinkSame(probe, held); err != nil {
+		logf("modelpack: the probe name %s of %s could not be removed: %v", probe, good, err)
+		return false
+	}
+	logf("modelpack: the probe name %s, a second name of %s left by a stopped pass, was removed", probe, good)
+	return true
+}
+
+// dropLinkchecks removes the probe names linksBeside left beside the
+// names in rs that still lead to their recorded file.
+func (c *Catalogue) dropLinkchecks(rs []Representation) {
+	for _, r := range rs {
+		if _, err := os.Lstat(r.Path + linkcheckSuffix); err == nil {
+			dropLinkcheck(r.Path, r.Path+linkcheckSuffix, c.o.Logf)
+		}
+	}
 }
 
 // hashedFile answers the digest of the file at path, "" when it cannot be

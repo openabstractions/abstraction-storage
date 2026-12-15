@@ -1,0 +1,116 @@
+{
+  "arazzo": "1.1.0",
+  "info": {
+    "title": "abstraction.storage.content",
+    "summary": "Short calls over the content services.",
+    "version": "1"
+  },
+  "sourceDescriptions": [
+    {"name": "content", "url": "content.thrift"}
+  ],
+  "workflows": [
+    {
+      "workflowId": "Store",
+      "summary": "stores one object from a reader, 64 KiB at a time, and returns what the store holds.",
+      "description": "The data is read piece by piece and never held whole. An object the store already holds is not sent again.",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "request": {"type": "string", "description": "Request is the caller's identity of this upload, 16 to 128 characters, kept for a retry."},
+          "digest": {"type": "string", "description": "Digest is sha256: and 64 lowercase hexadecimal digits of the data."},
+          "size": {"type": "integer", "description": "Size is the data's length in bytes."},
+          "data": {"type": "string", "format": "binary", "description": "Data is read once, from start to end."}
+        }
+      },
+      "steps": [
+        {
+          "stepId": "begin",
+          "operationId": "abstraction.storage/content-writer@1.Begin",
+          "parameters": [
+            {"name": "request", "value": "$inputs.request"},
+            {"name": "digest", "value": "$inputs.digest"},
+            {"name": "size", "value": "$inputs.size"}
+          ],
+          "successCriteria": [
+            {"condition": "$response.body#/outcome != 'forbidden'"},
+            {"condition": "$response.body#/outcome != 'invalid'"},
+            {"condition": "$response.body#/outcome != 'conflict'"},
+            {"condition": "$response.body#/outcome != 'too_large'"},
+            {"condition": "$response.body#/outcome != 'busy'"},
+            {"condition": "$response.body#/outcome != 'unsupported'"},
+            {"condition": "$response.body#/outcome != 'unavailable'"},
+            {"condition": "$response.body#/outcome != 'exhausted'"}
+          ],
+          "onSuccess": [
+            {"name": "held", "type": "end", "criteria": [{"condition": "$response.body#/outcome != 'started'"}]}
+          ],
+          "outputs": {"outcome": "$response.body#/outcome", "handle": "$response.body#/upload/handle"},
+          "x-oa-on-leave": {
+            "policy": "cancel",
+            "operationId": "abstraction.storage/content-writer@1.Abort",
+            "parameters": [{"name": "handle", "value": "$steps.begin.outputs.handle"}]
+          }
+        },
+        {
+          "stepId": "append",
+          "operationId": "abstraction.storage/content-writer@1.Append",
+          "parameters": [
+            {"name": "handle", "value": "$steps.begin.outputs.handle"},
+            {"name": "offset", "value": "$x-oa-offset"},
+            {"name": "data", "value": "$x-oa-item"}
+          ],
+          "x-oa-each": {"items": "$inputs.data", "cut": 65536},
+          "successCriteria": [
+            {"condition": "$response.body#/outcome == 'accepted'"},
+            {"condition": "$response.body#/received != $x-oa-offset"}
+          ]
+        },
+        {
+          "stepId": "commit",
+          "operationId": "abstraction.storage/content-writer@1.Commit",
+          "parameters": [{"name": "handle", "value": "$steps.begin.outputs.handle"}],
+          "successCriteria": [{"condition": "$response.body#/outcome == 'committed'"}]
+        }
+      ],
+      "outputs": {"begun": "$steps.begin.outputs.outcome"}
+    },
+    {
+      "workflowId": "StoreLacking",
+      "summary": "asks which objects the store lacks, 256 digests a call, and stores those, four at a time.",
+      "description": "An object the store holds is not sent. A forbidden from Missing or Begin ends the workflow with that outcome.",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "objects": {"type": "array", "description": "Objects are the objects to store, each with Store's inputs.", "items": {"type": "object", "properties": {
+            "request": {"type": "string", "description": "Request is the caller's identity of this upload, 16 to 128 characters, kept for a retry."},
+            "digest": {"type": "string", "description": "Digest is sha256: and 64 lowercase hexadecimal digits of the data."},
+            "size": {"type": "integer", "description": "Size is the data's length in bytes."},
+            "data": {"type": "string", "format": "binary", "description": "Data is read once, from start to end."}
+          }}}
+        }
+      },
+      "steps": [
+        {
+          "stepId": "lacking",
+          "operationId": "abstraction.storage/content-reader@1.Missing",
+          "parameters": [{"name": "digests", "value": "$x-oa-item"}],
+          "x-oa-each": {"items": "$inputs.objects[*].digest", "cutEncoded": "call"},
+          "successCriteria": [{"condition": "$response.body#/outcome == 'answered'"}],
+          "outputs": {"missing": "$response.body#/missing"}
+        },
+        {
+          "stepId": "store",
+          "workflowId": "Store",
+          "parameters": [
+            {"name": "request", "value": "$x-oa-item#/request"},
+            {"name": "digest", "value": "$x-oa-item#/digest"},
+            {"name": "size", "value": "$x-oa-item#/size"},
+            {"name": "data", "value": "$x-oa-item#/data"}
+          ],
+          "x-oa-each": {"items": "$inputs.objects", "among": {"digest": "$steps.lacking.outputs.missing"}, "parallel": "4"}
+        }
+      ],
+      "outputs": {"missing": "$steps.lacking.outputs.missing"}
+    }
+  ]
+}

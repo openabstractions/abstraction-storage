@@ -30,7 +30,6 @@ const list<string> lending_error_codes = ["caller_unavailable", "identity_requir
 // The largest encoded Loan a process reads from its oa-loan handle.
 const i32 max_loan_bytes = 65536
 
-typedef string Role(length="1..128",pattern="ascii_lower_token")
 typedef string Digest(length="71..71",pattern="ascii_lower_token")
 
 // Delivery is how a process receives one part: stream (a content-reader@1
@@ -51,7 +50,7 @@ enum Residence { 1: stored 2: memory 3: device }(unknown="grant",reader="display
 enum LinkType { 1: symbolic 2: hard }(unknown="refuse",reader="act")
 
 struct Part {
- 1: required Role role
+ 1: required string role(length="1..128",pattern="ascii_lower_token")
  2: required Digest digest
  3: required i64 length(range="1..9223372036854775807")
  4: required Delivery delivery

@@ -247,6 +247,34 @@
       "collection": "One engine; all existing lends to that engine; Lends returns permitted engines only.",
       "all_effect": "",
       "request_type": "string (legacy exact resource)"
+    },
+    {
+      "definition": {
+        "action": "abstraction.storage/operator.read",
+        "owner_contract": "abstraction.storage/operator@1",
+        "operations": [
+          "abstraction.storage/operator@1#List",
+          "abstraction.storage/operator@1#ListStore",
+          "abstraction.storage/operator@1#Holders",
+          "abstraction.storage/operator@1#Unheld",
+          "abstraction.storage/operator@1#Find"
+        ],
+        "resource_profile": "abstraction.rights/legacy-exact-string@1",
+        "resource_type": "string (legacy exact resource)",
+        "enforced_by": [
+          "abstraction.storage/operator@1"
+        ],
+        "disclosure": "List every composed inventory record with no digest filter; no content bytes.",
+        "lifecycle": "Composed stores/files/holders of the receiving account; content.read still decides every byte read.",
+        "first_use": "none",
+        "served": true
+      },
+      "label": "abstraction.storage/operator.read",
+      "supported_selectors": [],
+      "first_use_selectors": [],
+      "collection": "Composed stores/files/holders of the receiving account; content.read still decides every byte read.",
+      "all_effect": "",
+      "request_type": "string (legacy exact resource)"
     }
   ],
   "bundles": []

@@ -27,7 +27,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/openabstractions/abstraction-storage/go/internal/personfolders"
+	"github.com/openabstractions/abstraction-identity/testisolation/personfolders"
 	"golang.org/x/sys/windows"
 )
 

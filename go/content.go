@@ -24,9 +24,9 @@ import (
 //	<root>/incoming/sha256-<hex>       a reservation, until it is
 //	<root>/incoming/sha256-<hex>.<t>   one writer's reservation (Reserve)
 //
-// The same convention Ollama uses, deliberately: this is not a new format, it is
+// The same convention a common local model store uses, deliberately: this is not a new format, it is
 // the one two of the four measured stores already agreed on independently. A
-// tool that reads Ollama's blobs directory can read this one.
+// tool that reads that store's blobs directory can read this one.
 //
 // # Why placing and committing are separate
 //

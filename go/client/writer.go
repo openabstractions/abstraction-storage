@@ -26,6 +26,10 @@ const _ = uint(api.MaxAppendBytes - MaxAppendBytes)
 // Writer stages bounded uploads through one content-writer binding.
 type Writer struct{ transport listen.FrameClient }
 
+// Transport is the frame transport the client calls through, the one
+// NewWithTransport received with the client's defaults.
+func (w *Writer) Transport() listen.FrameClient { return w.transport }
+
 // OutcomeError reports a typed service outcome that ended a Write.
 type OutcomeError struct{ Operation, Outcome string }
 

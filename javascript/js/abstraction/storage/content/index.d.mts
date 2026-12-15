@@ -126,10 +126,15 @@ export interface CommitResult {
 /** Bounded authorized observation of objects a content store gains or loses. The provider journal retains a bounded number of recent changes per lifetime with no per-subscriber queue; a subscriber that falls behind receives gap and rebuilds from List. Service-mediated commits are journaled when they publish. External additions and deletions are journaled when the provider's optional listing capability is polled; changes that cancel out between polls are not reported. removed currently reports only external deletions, because the service has no delete operation. A provider restart starts a new epoch. */
 export declare class ContentChangesClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Empty cursor starts at the current journal end. Cursors are at most 256 bytes and bind provider epoch and sequence. A cursor from another epoch or older than the retained journal returns gap. max_changes is 1..256; wait_ms is 0..30000 and waits at the current end for an append, then rereads once. Observe authorization is checked on every call and rechecked after a wait; each entry is filtered through the read policy for its digest. A read decision outage returns unavailable without advancing. Bounded waiter exhaustion returns unavailable. */
   observe(cursor: string, maxChanges: bigint, waitMs: bigint): Promise<ChangePage>;
   /** Empty continuation freezes a new snapshot of the provider's known objects and its change cursor. limit is 1..256. Continuations are at most 256 bytes and name a retained snapshot; an unknown, expired or restarted snapshot returns gap. At most 8 snapshots are retained, each for 30 idle seconds; exhaustion returns unavailable. Observe authorization and per-object read filtering apply as for Observe. */
   list(continuation: string, limit: bigint): Promise<ListingPage>;
+  listPages(limit: bigint): AsyncIterableIterator<ListingPage>;
+  listItems(limit: bigint): AsyncIterableIterator<ListedObject>;
+  listAll(limit: bigint): Promise<ListedObject[]>;
 }
 
 export declare const ContentChangesService: Readonly<{ wireName: "abstraction.storage/content-changes@1"; Client: typeof ContentChangesClient }>;
@@ -137,6 +142,8 @@ export declare const ContentChangesService: Readonly<{ wireName: "abstraction.st
 /** [ContentReader](https://openabstractions.github.io/reference.html#concept-storage.content-reader-service). Read-only bounded access through configured native Store+Local adapters. Naming lookup is unverified; unsupported providers refuse. Writes use the separate content-writer profile. Callbacks are trusted provider code required to honor bounded execution/context. */
 export declare class ContentReaderClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Canonical sha256: plus 64 lowercase hexadecimal digits. Explicit content policy required; same-account identity alone grants no content permission. At most 32 resources globally and 8 per scope; 30 seconds idle expires. */
   open(digest: string): Promise<OpenResult>;
   /** offset>=0; max_bytes is 1..65536. Authority rechecked before bytes. Unknown/expired/closed/restarted resources give gap; another scope's known resource gives forbidden. */
@@ -151,6 +158,8 @@ export declare const ContentReaderService: Readonly<{ wireName: "abstraction.sto
 
 export declare class ContentRemoverClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** Remove an unheld manifest or object from a Removable store, journaled as removed. Gated by abstraction.storage/content.remove on resource store:<name>. A target only observed holds ever named is removable after a recorded asks answer. A target in a store whose source does not list remove among its capabilities is unsupported. */
   remove(target: string): Promise<RemoveResult>;
   /** Per-program usage of the service's own store, under the operator admission that lists removal candidates (STO-W16). Reading usage removes nothing and asks nothing. An earlier content-remover@1 returns unknown_method. */
@@ -162,6 +171,8 @@ export declare const ContentRemoverService: Readonly<{ wireName: "abstraction.st
 /** [ContentWriter](https://openabstractions.github.io/reference.html#concept-storage.content-writer-service): Bounded authorized writes through configured native Store+Local+Writable adapters. Uploads idle for 30 seconds expire and are discarded. Committed request records are retained for 10 minutes within one provider lifetime. Provider shutdown discards staged uploads. */
 export declare class ContentWriterClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** request is a caller-retained identity of 16..128 characters from A-Z a-z 0-9 _ -, scoped to the receiving account/program. digest is canonical sha256; size is the declared total, 0..limit. Write authorization precedes every lookup and provider effect. The same request with the same digest and size returns its live upload or committed result; different digest or size is conflict. present reports an existing naming match. busy reports another live upload of the same digest. At most 16 uploads globally, 4 per scope and 256 request records. */
   begin(request: string, digest: string, size: bigint): Promise<BeginResult>;
   /** data is 1..65536 bytes at offset equal to received. Authority rechecked before bytes are staged. A different offset stages nothing and returns out_of_order with received. Bytes beyond the declared size stage nothing and return too_large. Unknown/expired/aborted/restarted uploads give gap; another scope's upload gives forbidden. */
@@ -175,6 +186,23 @@ export declare class ContentWriterClient {
 }
 
 export declare const ContentWriterService: Readonly<{ wireName: "abstraction.storage/content-writer@1"; Client: typeof ContentWriterClient }>;
+
+// The answer to ReportDamage. It arrives at once, before any file is read
+// again. accepted: the program that keeps the file took the report and reads
+// the file again in the background. accepted does not confirm damage. Watch
+// Find or Observe for the result. not_found: this caller may not read digest.
+// Nothing happens. invalid: digest is not sha256: followed by 64 hex digits, or
+// target is longer than 1024 bytes. Correct the call and send it again.
+// forbidden: the call carries no caller identity. Call through a connection
+// that names the caller. unavailable: no program that keeps files took the
+// report, or the permission check or inventory is down. Send the report again
+// later. No file is changed or removed for any answer.
+export interface DamageReport {
+  outcome: DamageReportOutcome;
+}
+
+export type DamageReportOutcome = (typeof DamageReportOutcome)[keyof typeof DamageReportOutcome];
+export declare const DamageReportOutcome: Readonly<{ Accepted: "accepted"; NotFound: "not_found"; Invalid: "invalid"; Forbidden: "forbidden"; Unavailable: "unavailable" }>;
 
 // An index entry naming content the store does not hold, in the program's own
 // reference spelling. expected_digest and expected_size are what the index
@@ -276,6 +304,8 @@ export interface Holder {
 /** Declared holds of the bound program. Gated by abstraction.storage/holds.manage, whose contract default permits the bound program on resource self and nothing else. Holds are retained until released, expired, or the program is removed under the uninstall policy; released and expired holds read unknown after audit_retention_ms, readable on an inventory page. */
 export declare class HoldsClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** request is caller-retained, 16..128 characters from A-Z a-z 0-9 _ -, scoped to the receiving account and program; the same request with the same arguments returns the existing hold, different arguments conflict. Only declared holds are created here; the holder is the bound peer. lease_ms is 1..2592000000 for lease and zero otherwise. At most 4096 holds per program; exhausted otherwise. */
   hold(request: string, target: string, purpose: string, lifetime: Lifetime, leaseMs: bigint): Promise<HoldResult>;
   /** Release an own declared hold. Another program's hold, a released hold past retention and an unknown id are unknown. */
@@ -289,16 +319,23 @@ export declare const HoldsService: Readonly<{ wireName: "abstraction.storage/hol
 /** What the machine holds and who depends on it. List composes every designated source; ListStore dispatches only designated sources accepted for its exact store. */
 export declare class InventoryClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   /** limit 1..256 combined manifests, stray objects and dangling references per page. Gated by abstraction.storage/inventory.read; each manifest and object is filtered through content.read for its digests. */
   list(continuation: string, limit: bigint): Promise<InventoryPage>;
+  listPages(limit: bigint): AsyncIterableIterator<InventoryPage>;
   /** Pages one registered store's inventory. Gated by abstraction.storage/inventory.read and the same per-digest content.read policy as List. Only designated sources whose accepted store set includes store are invoked; other designated sources are not read. The source's records are filtered to this exact store. The first page carries only this store; later pages carry none. Store is a non-empty accepted store name of at most 256 bytes. A store not currently designated returns invalid without reading any source. Continuations are bound to this store and caller; using one with another store returns forbidden. Dangling references are omitted because they carry no store identity. */
   listStore(store: string, continuation: string, limit: bigint): Promise<InventoryPage>;
+  listStorePages(store: string, limit: bigint): AsyncIterableIterator<InventoryPage>;
   /** Every hold on one manifest id or digest, re-observed at call time through each source's Verify: observed holds return as verified or are omitted; declared holds return as declared. Dangling references naming the target's names are included. */
   holders(target: string): Promise<InventoryPage>;
   /** Manifests and objects with no declared hold and no verified observed hold at two observations at least grace_ms apart, oldest first. */
   unheld(continuation: string, limit: bigint): Promise<InventoryPage>;
+  unheldPages(limit: bigint): AsyncIterableIterator<InventoryPage>;
   /** Manifests and objects carrying this canonical digest with evidence hashed or named, and dangling references whose expected_digest equals it. */
   find(digest: string): Promise<InventoryPage>;
+  /** Tells the inventory that bytes this caller read for digest did not hash to it. target names one manifest id or one store/locator object carrying digest. An empty target means every file carrying digest. The answer is a DamageReport and comes at once. The program that keeps each named file reads it again in the background and records the digest its bytes have. A file is read again at most once until it changes on disk. When the bytes differ, Find no longer lists the file under digest, and Observe reports the file removed and added again. When the bytes are good, Find still lists it and Observe reports nothing. No file is changed or removed. To get a good copy, download digest again. The runtime does so by itself for a model it downloaded and knows a source for. A caller without content.read for digest reads not_found. An earlier inventory@1 returns unknown_method. */
+  reportDamage(digest: string, target: string): Promise<DamageReport>;
 }
 
 export type InventoryOutcome = (typeof InventoryOutcome)[keyof typeof InventoryOutcome];
@@ -331,6 +368,8 @@ export declare const InventoryService: Readonly<{ wireName: "abstraction.storage
 /** A provider the runtime reads. The source listens on the shared identity-bound transport and serves only its own account. A call whose peer identity could not be obtained fails with the error code caller_unavailable, and one on a transport that bound no identity with identity_required; a bound peer of another account reads forbidden. The runtime accepts a source only under an abstraction.storage/inventory.provide rule for the bound program and the named stores. Sources never talk to applications. */
 export declare class InventorySourceClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   describe(): Promise<SourceDescription>;
   /** Frozen listing of every manifest, stray object and dangling reference the source observes, in store then id order. limit 1..256. No hashing; sizes come from stat, and digests from the program's own index or names or from a hash the source recorded earlier (a pinned release, or a file a Verify of its manifest asked for). */
   snapshot(continuation: string, limit: bigint): Promise<SourcePage>;
@@ -338,6 +377,8 @@ export declare class InventorySourceClient {
   observe(cursor: string, maxChanges: bigint, waitMs: bigint): Promise<SourcePage>;
   /** Re-read one target's holders and dangling references now, through their bases. */
   verify(target: string): Promise<SourcePage>;
+  /** A reader reported that bytes it read for digest did not hash to it. The source answers page with empty lists at once. That answer means the report was received; it says nothing about the bytes. In the background the source reads each file of target carrying digest again, or every file carrying digest when target is empty. A file is read again at most once until it changes on disk. The source records the digest the bytes have and marks the record as read again after a report. The verdict comes through Observe. A file whose bytes differ appears as removed and then added on its target. A file whose bytes are good produces no change. Nothing is changed or removed on disk. A source of an earlier version answers unknown_method. */
+  recheck(digest: string, target: string): Promise<SourcePage>;
   /** Only when capabilities lists remove: remove through the owning program's own semantics and update its index. Otherwise unsupported. */
   remove(target: string): Promise<RemoveResult>;
 }
@@ -382,6 +423,7 @@ export interface JsonRecords {
   ManifestHolders: ManifestHolders;
   ObjectHolders: ObjectHolders;
   InventoryPage: InventoryPage;
+  DamageReport: DamageReport;
   RemoveResult: RemoveResult;
   ApplicationUsage: ApplicationUsage;
   StoreUsage: StoreUsage;
@@ -393,6 +435,20 @@ export interface JsonRecords {
 
 export type Lifetime = (typeof Lifetime)[keyof typeof Lifetime];
 export declare const Lifetime: Readonly<{ UntilReleased: "until_released"; Lease: "lease"; WhilePresent: "while_present" }>;
+
+export declare class ListRefusal extends Error {
+  constructor(service: string, method: string, outcome: string, page: unknown);
+  service: string;
+  method: string;
+  outcome: string;
+  page: unknown;
+}
+
+export declare class ListRestart extends Error {
+  constructor(service: string, method: string);
+  service: string;
+  method: string;
+}
 
 export interface ListedObject {
   digest: string;
@@ -450,6 +506,8 @@ export interface ManifestHolders {
 /** Manifests the service knows: published by programs, imported from designated sources, or created by delivery. Gated by abstraction.storage/holds.manage for Publish and by abstraction.storage/inventory.read for Describe of another program's manifest. */
 export declare class ManifestsClient {
   constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
   describe(id: string): Promise<DescribeResult>;
   /** Record a content-addressed manifest whose hashed or named entries are all findable, or an index manifest whose referenced manifests are all known. request is a caller-retained identity as in Holds. present reports an identical manifest already recorded. The publishing program receives a declared hold with purpose fetched and a 24-hour lease; it upgrades it through Holds. Name-addressed manifests are published only by designated sources. */
   publish(request: string, manifest: Manifest): Promise<PublishResult>;
@@ -634,6 +692,27 @@ export interface SourcePage {
 export type SourcePageOutcome = (typeof SourcePageOutcome)[keyof typeof SourcePageOutcome];
 export declare const SourcePageOutcome: Readonly<{ Page: "page"; Gap: "gap"; Forbidden: "forbidden"; Invalid: "invalid"; Unavailable: "unavailable" }>;
 
+/** The person's view of everything this computer's storage inventory composes, for the operator programs installed with the runtime. Each method answers as its inventory@1 namesake and filters no record through content.read. It returns facts about stored content and never its bytes: reading bytes still needs content.read on the digest. Every other caller is refused forbidden and asked nothing. A continuation belongs to its caller and to this service. An earlier runtime serves no abstraction.storage/operator@1: resolution finds no provider, or its endpoint answers unknown_service. */
+export declare class StorageOperatorClient {
+  constructor(transport: FrameTransport);
+  /** The frame transport the client calls through, the one its constructor received. */
+  readonly transport: FrameTransport;
+  /** inventory@1 List for the person's operator programs: every composed manifest, stray object and dangling reference, with no record filtered by digest. limit 1..256. Gated by abstraction.storage/operator.read on resource abstraction.storage/operator@1 before any source is read and again before a page returns (STO-I11). */
+  list(continuation: string, limit: bigint): Promise<InventoryPage>;
+  listPages(limit: bigint): AsyncIterableIterator<InventoryPage>;
+  /** inventory@1 ListStore with no record filtered by digest. Gated as List. */
+  listStore(store: string, continuation: string, limit: bigint): Promise<InventoryPage>;
+  listStorePages(store: string, limit: bigint): AsyncIterableIterator<InventoryPage>;
+  /** inventory@1 Holders with no record filtered by digest. Gated as List. */
+  holders(target: string): Promise<InventoryPage>;
+  /** inventory@1 Unheld with no record filtered by digest. Gated as List. */
+  unheld(continuation: string, limit: bigint): Promise<InventoryPage>;
+  /** inventory@1 Find with no record filtered by digest. Gated as List. */
+  find(digest: string): Promise<InventoryPage>;
+}
+
+export declare const StorageOperatorService: Readonly<{ wireName: "abstraction.storage/operator@1"; Client: typeof StorageOperatorClient }>;
+
 // placement is local when the store is read by a source bound on this service's
 // own boundary, and remote when its records arrive from a remote service over
 // the service-owned authenticated transport; domain is that remote service's
@@ -755,6 +834,8 @@ export declare function decodeCloseResult(data: Uint8Array): CloseResult;
 
 export declare function decodeCommitResult(data: Uint8Array): CommitResult;
 
+export declare function decodeDamageReport(data: Uint8Array): DamageReport;
+
 export declare function decodeDangling(data: Uint8Array): Dangling;
 
 export declare function decodeDescribeResult(data: Uint8Array): DescribeResult;
@@ -842,6 +923,8 @@ export declare function encodeChunk(v: Chunk): Uint8Array;
 export declare function encodeCloseResult(v: CloseResult): Uint8Array;
 
 export declare function encodeCommitResult(v: CommitResult): Uint8Array;
+
+export declare function encodeDamageReport(v: DamageReport): Uint8Array;
 
 export declare function encodeDangling(v: Dangling): Uint8Array;
 
@@ -935,6 +1018,8 @@ export declare function newCloseResult(): CloseResult;
 
 export declare function newCommitResult(): CommitResult;
 
+export declare function newDamageReport(): DamageReport;
+
 export declare function newDangling(): Dangling;
 
 export declare function newDescribeResult(): DescribeResult;
@@ -1013,6 +1098,8 @@ export declare function resolveStorageInventory(machine: { resolveService(contra
 
 export declare function resolveStorageManifests(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ManifestsClient>;
 
+export declare function resolveStorageOperator(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<StorageOperatorClient>;
+
 export declare function resolveStorageRemovalInventory(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<InventorySourceClient>;
 
 export declare function resolveStorageRemover(machine: { resolveService(contract: string, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote"; waitMs?: number }): Promise<FrameTransport> }, options?: { guarantees?: string[]; scope?: "any" | "local" | "remote" }): Promise<ContentRemoverClient>;
@@ -1028,6 +1115,8 @@ export declare const storageHoldsContract: "abstraction.storage/holds@1";
 export declare const storageInventoryContract: "abstraction.storage/inventory@1";
 
 export declare const storageManifestsContract: "abstraction.storage/manifests@1";
+
+export declare const storageOperatorContract: "abstraction.storage/operator@1";
 
 export declare const storageRemovalInventoryContract: "abstraction.storage/inventory-source@1";
 
